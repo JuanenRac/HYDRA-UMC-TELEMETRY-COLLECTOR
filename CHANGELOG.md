@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+- **More tests for the MQTT packet reader, the console sink and the gzip helper, and a floor for the coverage:** the reader of MQTT packets is checked for a stream that ends at each point, a length of more than four bytes and a packet above the limit, the PUBLISH reader for every short or impossible form, the console sink for a writer that fails and a sample that cannot be written as JSON, and the partial-write error and the gzip helper round trip. The coverage job now fails under 75 % of statements, below the 76.5 % measured on main.
+
 ## [0.2.4] - Safer tokens in transit and source identity binding
 
 - **With mutual TLS a client can be tied to its own source id:** `-grpc-bind-source-to-cn` (off by default) accepts a sample only when `source_id` is the common name of the verified client certificate or starts with it and a colon; anything else is `PERMISSION_DENIED` and counted in `grpc.rejected_source`. Tests with certificates made in the test.

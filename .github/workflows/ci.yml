@@ -46,4 +46,4 @@ jobs:
           go tool cover -func=cover.out | tail -40
           total=$(go tool cover -func=cover.out | awk '/^total:/ {gsub("%","",$3); print $3}')
           echo "COVERAGE_TOTAL=$total"
-          awk -v t="$total" -v f=0 'BEGIN { if (t+0 < f+0) { print "coverage " t " is under the floor of " f; exit 1 } }'
+          awk -v t="$total" -v f=75 'BEGIN { if (t+0 < f+0) { print "coverage " t " is under the floor of " f; exit 1 } }'
