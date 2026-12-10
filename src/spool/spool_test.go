@@ -72,12 +72,12 @@ func TestSpool_KeepsWhatWasNotAcknowledgedAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the new process cannot know about the acknowledgement: it replays all four (at least once)
-	if again.Pending() != 4 {
-		t.Fatalf("Pending() after restart = %d, want 4", again.Pending())
+	// the acknowledgement was written down: only the two that were not delivered are replayed
+	if again.Pending() != 2 {
+		t.Fatalf("Pending() after restart = %d, want 2", again.Pending())
 	}
 	all, _ := again.Next(10)
-	if len(all) != 4 || all[0].Sample.SourceID != "s0" {
+	if len(all) != 2 || all[0].Sample.SourceID != "s2" {
 		t.Fatalf("replay = %+v", all)
 	}
 }

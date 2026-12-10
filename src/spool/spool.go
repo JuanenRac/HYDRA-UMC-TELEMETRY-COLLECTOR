@@ -13,6 +13,10 @@
 // Delivery is at least once: if the process stops after a batch was delivered but before
 // the spool recorded it, the batch is delivered again after the restart. HYDRA-UMC-DATALAKE
 // stores a point once per (source, kind, field, timestamp), so a repeat replaces itself.
+//
+// How far the spool was delivered is kept in a second file (`<spool>.offset`), and the part
+// already delivered is cut off once it is as large as what is still waiting, so a sink that
+// fails now and then under constant traffic does not make the file grow without end.
 package spool
 
 import (
@@ -24,6 +28,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/JuanenRac/HYDRA-UMC-TELEMETRY-COLLECTOR/telemetry"
@@ -31,6 +37,9 @@ import (
 
 // ErrFull means the spool has no room left in its byte budget.
 var ErrFull = errors.New("spool: full")
+
+// compactAtLeast is the least delivered data worth cutting off (a smaller budget cuts at a quarter of it).
+const compactAtLeast = 64 * 1024
 
 // Entry is one spooled sample and the offset just after its line, which Ack takes.
 type Entry struct {
@@ -46,6 +55,7 @@ type File struct {
 	size     int64 // bytes in the file
 	read     int64 // offset of the first line not yet delivered
 	pending  int   // lines between read and size
+	base     int64 // bytes cut off the front so far: the offsets given out count them, so they stay good after a cut
 }
 
 // Open opens (or creates) the spool at path, limited to maxBytes of unsent data. What a
@@ -74,8 +84,31 @@ func Open(path string, maxBytes int64) (*File, error) {
 		}
 	}
 	f.size = int64(len(data))
-	f.pending = bytes.Count(data, []byte{'\n'})
+	f.read = savedOffset(path, data)
+	f.pending = bytes.Count(data[f.read:], []byte{'\n'})
 	return f, nil
+}
+
+// savedOffset is how far an earlier run got, or 0 (replay everything) when what is written down does not fit the file.
+func savedOffset(path string, data []byte) int64 {
+	raw, err := os.ReadFile(path + ".offset")
+	if err != nil {
+		return 0
+	}
+	at, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || at <= 0 || at > int64(len(data)) || data[at-1] != '\n' {
+		return 0
+	}
+	return at
+}
+
+// saveOffset writes the offset down; it is replaced whole, never half written.
+func (f *File) saveOffset(at int64) error {
+	temp := f.path + ".offset.tmp"
+	if err := os.WriteFile(temp, []byte(strconv.FormatInt(at, 10)+"\n"), 0o640); err != nil {
+		return err
+	}
+	return os.Rename(temp, f.path+".offset")
 }
 
 // Pending is how many spooled samples have not been delivered.
@@ -147,9 +180,13 @@ func (f *File) resyncLocked() {
 		return // not readable now: try again at the next call
 	}
 	whole := bytes.LastIndexByte(data, '\n') + 1
+	if f.saveOffset(0) != nil {
+		return
+	}
 	if whole < len(data) && os.Truncate(f.path, int64(whole)) != nil {
 		return
 	}
+	f.base += f.size
 	f.size, f.read, f.pending = int64(whole), 0, bytes.Count(data[:whole], []byte{'\n'})
 }
 
@@ -179,7 +216,7 @@ func (f *File) Next(max int) ([]Entry, error) {
 			offset += int64(len(line))
 			var s telemetry.Sample
 			if json.Unmarshal(bytes.TrimSpace(line), &s) == nil && s.Validate() == nil {
-				out = append(out, Entry{Sample: s, End: offset})
+				out = append(out, Entry{Sample: s, End: f.base + offset})
 			}
 		}
 		if err != nil {
@@ -188,7 +225,7 @@ func (f *File) Next(max int) ([]Entry, error) {
 	}
 	if len(out) == 0 && offset > f.read {
 		// only damaged lines were left: drop them so they can never block the queue
-		f.ackLocked(offset)
+		f.ackLocked(f.base + offset)
 	}
 	return out, nil
 }
@@ -202,6 +239,7 @@ func (f *File) Ack(end int64) {
 }
 
 func (f *File) ackLocked(end int64) {
+	end -= f.base
 	if end <= f.read {
 		return
 	}
@@ -220,8 +258,32 @@ func (f *File) ackLocked(end int64) {
 	}
 	f.read = end
 	if f.read >= f.size {
-		if err := os.Truncate(f.path, 0); err == nil {
-			f.size, f.read, f.pending = 0, 0, 0
+		// the offset goes to 0 first: a stop between the two replays what was delivered, never skips what was not
+		if f.saveOffset(0) == nil {
+			if err := os.Truncate(f.path, 0); err == nil {
+				f.base += f.size
+				f.size, f.read, f.pending = 0, 0, 0
+				return
+			}
 		}
+	} else if f.read >= f.size-f.read && f.read >= min(compactAtLeast, f.maxBytes/4) && f.compactLocked() {
+		return
 	}
+	_ = f.saveOffset(f.read) // a failure only means more is replayed after a restart
+}
+
+// compactLocked rewrites the file with what is still waiting. False when it could not, and the file is as it was.
+func (f *File) compactLocked() bool {
+	data, err := os.ReadFile(f.path)
+	if err != nil || int64(len(data)) < f.size {
+		return false
+	}
+	temp := f.path + ".compact"
+	if os.WriteFile(temp, data[f.read:f.size], 0o640) != nil || f.saveOffset(0) != nil || os.Rename(temp, f.path) != nil {
+		_ = os.Remove(temp)
+		return false
+	}
+	f.base += f.read
+	f.size, f.read = f.size-f.read, 0
+	return true
 }
