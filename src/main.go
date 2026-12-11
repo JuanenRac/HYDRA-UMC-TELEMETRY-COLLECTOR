@@ -358,7 +358,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              *addr,
-		Handler:           server,
+		Handler:           guardHost(server, *addr, *token != "" || *identityKeyFile != ""),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
