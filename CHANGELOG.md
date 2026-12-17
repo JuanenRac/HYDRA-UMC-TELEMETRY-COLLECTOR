@@ -6,6 +6,8 @@ All notable changes to this project are documented here.
 
 - **The coverage step lists every function that the tests do not fully run, and leaves out the generated protocol buffer files:** the log of the coverage job showed only the last forty lines of the report, which hid the functions with the largest gaps, and the figure counted code that nobody writes by hand.
 
+- **The coverage floor goes from 75 to 83 %:** the figure leaves out the generated files and the tests below reach it.
+
 - **More tests for the gaps of the report:** the CAN ingest route (bad frames, the token, the body cap, a full buffer), the method and token of `/stats`, the loopback check, the dial of the MQTT client (plain, a CA file that is missing or empty, a peer that does not speak TLS), the defaults of the buffer, the duplicate tracker and the anomaly publisher, the buffer size and downsampling switch of the collector, the graceful stop of the gRPC server and the environment switch of `/health`.
 
 - **The shared tool lock no longer names the removed workflow:** `tools/shared_tools.lock.json` drops `dashboard-dispatch.yml`, which is not part of the repository any more.
