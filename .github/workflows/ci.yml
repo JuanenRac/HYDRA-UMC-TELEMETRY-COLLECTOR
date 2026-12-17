@@ -43,7 +43,7 @@ jobs:
         working-directory: src
         run: |
           go test -count=1 -coverprofile=cover.out ./...
-          go tool cover -func=cover.out | tail -40
+          go tool cover -func=cover.out | grep -v "100.0%"
           total=$(go tool cover -func=cover.out | awk '/^total:/ {gsub("%","",$3); print $3}')
           echo "COVERAGE_TOTAL=$total"
           awk -v t="$total" -v f=75 'BEGIN { if (t+0 < f+0) { print "coverage " t " is under the floor of " f; exit 1 } }'
