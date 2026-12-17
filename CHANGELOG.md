@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The README is regenerated from its source:** the iOS app is listed as SwiftUI in the related repositories, in the eight languages.
+
 - **The coverage step lists every function that the tests do not fully run, and leaves out the generated protocol buffer files:** the log of the coverage job showed only the last forty lines of the report, which hid the functions with the largest gaps, and the figure counted code that nobody writes by hand.
 
 - **The coverage floor goes from 75 to 83 %:** the figure leaves out the generated files and the tests below reach it.
