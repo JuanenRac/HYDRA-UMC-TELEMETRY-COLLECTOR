@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The shared project tool is refreshed:** `doctor` counts a CHANGELOG note written right under the version heading, and the ecosystem release check reports a clear problem when `repositories` is not a list.
 - **The README is regenerated from its source:** the iOS app is listed as SwiftUI in the related repositories, in the eight languages.
 
 - **The coverage step lists every function that the tests do not fully run, and leaves out the generated protocol buffer files:** the log of the coverage job showed only the last forty lines of the report, which hid the functions with the largest gaps, and the figure counted code that nobody writes by hand.
