@@ -181,3 +181,15 @@ func TestAnomalyProblem(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthOpenFromEnvOnlyOpensOnATrueWord(t *testing.T) {
+	for value, want := range map[string]bool{
+		"1": true, "true": true, "TRUE": true, " yes ": true, "On": true,
+		"0": false, "false": false, "": false, "2": false, "open": false,
+	} {
+		t.Setenv(healthOpenEnv, value)
+		if got := healthOpenFromEnv(); got != want {
+			t.Errorf("%s=%q gives %v, want %v", healthOpenEnv, value, got, want)
+		}
+	}
+}
