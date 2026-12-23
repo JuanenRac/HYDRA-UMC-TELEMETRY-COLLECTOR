@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The test of the graceful stop of the gRPC server waits until the server is serving before it stops it. It could fail at random with "the listener is still open after GracefulStop", because the stop could arrive before `Serve` had taken the listener.
+
 ### Changed
 
 - The lock of the shared tools records the current text of `tools/status_lights.py` and `tools/universal_readme_check.py`.
