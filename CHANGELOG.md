@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- More deterministic tests for the branches the coverage report listed as not fully run: `GET /stats` (wrong method, the metrics token, extra keys that never replace a real counter), the token segment decoder, `Tracker.Save` failures and `AllowThen` (duplicates, stale replays, an accept error that commits nothing), the spool offset file and compaction failures, `gzipBytes` with fixed-seed payloads and the collector `Run` loop (ticker flush and the flush on shutdown).
+
 ### Changed
 
 - The lock of the shared tools records the current text of `tools/status_lights.py` and `tools/universal_readme_check.py`.
