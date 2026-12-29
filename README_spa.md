@@ -121,6 +121,16 @@ flowchart LR
 * **Por qué la deduplicación es un paquete `dedup` separado, indexado por un `Sequence` opcional, no un hash del propio contenido de la muestra.** Una reconexión real reenvía los mismos bytes exactos, así que el hash de contenido funcionaría para ese caso - pero también se tragaría en silencio dos muestras genuinamente distintas que por casualidad comparten todos los campos (p. ej. dos lecturas de `0.0` con un segundo de diferencia). Un número de secuencia por productor es lo que un dispositivo real ya tiene que llevar para rastrear sus propios mensajes sin confirmar, así que reutilizarlo es la señal honesta y real - no una suposición derivada de datos que en realidad no prometen unicidad. `Sequence == 0`/omitido excluye por completo a un productor, así que nada del comportamiento preexistente cambia para un dispositivo que no envía uno.
 * **Por qué `sink.InvalidDataError` lleva el `Index` de la muestra rechazada dentro del lote.** Encontrado al auditar el código (P1): `DatalakeSink.Write` envía una muestra por petición HTTP y se detiene en el primer fallo, así que cuando DATALAKE devuelve un HTTP 400 real para una muestra concreta, `Write` marca la posición de esa muestra en el lote sobre el propio error antes de devolverlo. `FlushOnce` usa esto para poner en cuarentena (descartar de forma permanente, nunca reencolar) exactamente esa muestra - reintentar los mismos bytes rechazados nunca puede tener éxito - mientras sigue reencolando el resto del lote con normalidad, en vez de que el lote entero se reintente (y se vuelva a bloquear) para siempre detrás de una muestra envenenada. `quarantined` en `GET /stats` cuenta cada muestra descartada así, por separado de `invalidDataErrors` (intentos de flush, no muestras) y de `dropped` (un límite de capacidad del buffer lleno, no un rechazo permanente) - así que nada de esto es un descarte silencioso, y `invalidDataErrors` frente a `transportErrors` le sigue permitiendo a un operador distinguir "DATALAKE está rechazando nuestros datos" de "la red hacia DATALAKE está caída" sin tener que adivinar a partir de los logs.
 
+## 🖼️ Capturas de pantalla
+
+Capturadas en un banco de pruebas con datos de ejemplo inventados y sin ninguna instalación real detrás.
+
+<p align="center">
+  <img src="images/screenshots/ingest.png" alt="Entrada de telemetría" width="100%">
+</p>
+
+<p align="center"><em>La API HTTP local acepta una muestra de tipo WebSocket y una trama CAN, y `/stats` muestra el búfer.</em></p>
+
 ## 🔒 Seguridad y protección
 
 | Amenaza | Defensa | Dónde |
@@ -247,7 +257,7 @@ HYDRA-UMC-TELEMETRY-COLLECTOR/
 │   ├── spool/                 Cola opcional en disco que guarda las muestras de una caída larga del destino
 │   └── api/                   Handlers JSON/HTTP planos que envuelven el collector
 ├── docs/                      documentos del proyecto
-├── images/                    Medios y diagramas
+├── images/                    Banner y capturas del README
 ├── systemd/                   unidad de servicio
 ├── tools/                     herramientas del proyecto y comprobaciones del CI
 ├── .github/                   flujo de CI y plantillas de incidencias

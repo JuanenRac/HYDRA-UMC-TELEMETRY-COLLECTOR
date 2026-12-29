@@ -121,6 +121,16 @@ flowchart LR
 * **为何去重是一个独立的 `dedup` 包，以可选的 `Sequence` 为键，而非对样本自身内容做哈希。** 真实的重连会重发完全相同的字节，因此内容哈希对这种情况确实有效——但它也会悄悄吞掉两个碰巧所有字段都相同的、真正不同的样本（例如相隔一秒的两次 `0.0` 读数）。按生产者维护的序列号正是真实设备本就需要用来跟踪自身未确认消息的东西，因此复用它才是诚实、真实的信号——而不是从并不真正承诺唯一性的数据中猜测出来的东西。`Sequence == 0`/省略会使某个生产者完全选择退出去重，因此对于不发送该字段的设备，既有行为不会有任何变化。
 * **为何 `sink.InvalidDataError` 携带被拒绝样本在批次中的 `Index`。** 在一次生态系统范围的软件改进审计中发现（P1）：`DatalakeSink.Write` 每次 HTTP 请求发送一条样本，遇到第一个失败就停止，因此当 DATALAKE 针对某条具体样本返回真实的 HTTP 400 时，`Write` 会在返回错误之前，把该样本在批次中的位置记录到错误本身上。`FlushOnce` 利用这一点，精确地隔离（永久丢弃，永不重新入队）那一条样本——重试完全相同、已被拒绝的字节永远不可能成功——同时批次中的其余部分仍会照常重新入队，而不是让整个批次永远在一条有毒样本后面被反复重试（并反复被阻塞）。`GET /stats` 中的 `quarantined` 统计的正是这样被丢弃的样本数，与 `invalidDataErrors`（flush 尝试次数，而非样本数）以及 `dropped`（缓冲区已满的容量限制，而非永久拒绝）是分开的——所以这一切都不是静默丢弃，`invalidDataErrors` 与 `transportErrors` 仍然让运维人员无需从日志中猜测，就能分辨出「DATALAKE 正在拒绝我们的数据」还是「到 DATALAKE 的网络中断了」。
 
+## 🖼️ 屏幕截图
+
+在测试台上使用虚构的示例数据截取，背后没有真实的安装。
+
+<p align="center">
+  <img src="images/screenshots/ingest.png" alt="遥测接收" width="100%">
+</p>
+
+<p align="center"><em>本地 HTTP API 接收一个 WebSocket 类型的样本和一个 CAN 帧，`/stats` 显示缓冲区。</em></p>
+
 ## 🔒 安全与防护
 
 | 威胁 | 防御 | 位置 |
@@ -244,7 +254,7 @@ HYDRA-UMC-TELEMETRY-COLLECTOR/
 │   ├── spool/                 可选的磁盘队列，保存目标长时间故障期间的样本
 │   └── api/                   封装 collector 的简单 JSON/HTTP 处理器
 ├── docs/                      项目文档
-├── images/                    媒体与图表
+├── images/                    README 横幅和截图
 ├── systemd/                   服务单元
 ├── tools/                     项目工具和 CI 检查
 ├── .github/                   CI 工作流和 Issue 模板
