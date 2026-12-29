@@ -121,6 +121,16 @@ flowchart LR
 * **Porque a deduplicação é um pacote `dedup` separado, assente numa `Sequence` opcional e não num hash do conteúdo da própria amostra.** Uma religação real reenvia exatamente os mesmos bytes, pelo que fazer o hash do conteúdo funcionaria nesse caso - mas também engoliria em silêncio duas amostras genuinamente diferentes que por acaso partilham todos os campos (por exemplo, duas leituras de `0.0` com um segundo de intervalo). Um número de sequência por produtor é o que um dispositivo real já tem de acompanhar para as suas próprias mensagens sem confirmação, pelo que reutilizá-lo é o sinal honesto e real - não um palpite derivado de dados que na verdade não prometem unicidade. `Sequence == 0`/omitida retira um produtor por completo, pelo que nada do comportamento anterior mudou para um dispositivo que não envia nenhuma.
 * **Porque o `sink.InvalidDataError` transporta o `Index` do lote da própria amostra rejeitada.** Encontrado ao auditar o código (P1): o `DatalakeSink.Write` envia uma amostra por pedido HTTP e pára na primeira falha, pelo que, quando o DATALAKE devolve um HTTP 400 real para uma amostra concreta, o `Write` carimba a posição dessa amostra no lote no erro antes de o devolver. O `FlushOnce` usa isto para pôr em quarentena (descartar de forma permanente, nunca voltar a pôr em fila) exatamente essa amostra - repetir os mesmos bytes rejeitados nunca pode ter êxito - enquanto volta a pôr em fila o resto do lote normalmente, em vez de o lote inteiro ser repetido (e voltar a ser bloqueado) para sempre atrás de uma amostra envenenada. O `quarantined` do `GET /stats` conta todas as amostras descartadas desta forma, separado do `invalidDataErrors` (tentativas de descarga, não amostras) e do `dropped` (um limite de capacidade de memória intermédia cheia, não uma rejeição permanente) - pelo que nada disto é um descarte silencioso, e o `invalidDataErrors` vs. `transportErrors` continua a permitir a um operador distinguir "o DATALAKE está a rejeitar os nossos dados" de "a rede até ao DATALAKE está em baixo" sem adivinhar a partir dos registos.
 
+## 🖼️ Capturas de ecrã
+
+Capturadas numa bancada de testes com dados de exemplo inventados e sem qualquer instalação real por trás.
+
+<p align="center">
+  <img src="images/screenshots/ingest.png" alt="Entrada de telemetria" width="100%">
+</p>
+
+<p align="center"><em>A API HTTP local aceita uma amostra do tipo WebSocket e uma trama CAN, e `/stats` mostra a memória intermédia.</em></p>
+
 ## 🔒 Segurança e proteção
 
 | Ameaça | Defesa | Onde |
@@ -246,7 +256,7 @@ HYDRA-UMC-TELEMETRY-COLLECTOR/
 │   ├── spool/                 Fila opcional em disco que guarda as amostras de uma falha longa do destino
 │   └── api/                   Handlers JSON/HTTP simples que envolvem o collector
 ├── docs/                      documentos do projeto
-├── images/                    Multimédia e diagramas
+├── images/                    Banner e capturas do README
 ├── systemd/                   unidade de serviço
 ├── tools/                     ferramentas do projeto e verificações da CI
 ├── .github/                   fluxo de CI e modelos de problemas

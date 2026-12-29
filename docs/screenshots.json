@@ -1,0 +1,27 @@
+{
+  "screens": [
+    {
+      "file": "ingest.png",
+      "alt": {
+        "en": "Telemetry intake",
+        "es": "Entrada de telemetría",
+        "fr": "Réception de la télémétrie",
+        "it": "Ingresso della telemetria",
+        "de": "Telemetrie-Eingang",
+        "zh": "遥测接收",
+        "ja": "テレメトリの受信",
+        "pt": "Entrada de telemetria"
+      },
+      "caption": {
+        "en": "A WebSocket-style sample and a CAN frame are accepted by the local HTTP API, and `/stats` shows the buffer.",
+        "es": "La API HTTP local acepta una muestra de tipo WebSocket y una trama CAN, y `/stats` muestra el búfer.",
+        "fr": "L'API HTTP locale accepte une mesure de type WebSocket et une trame CAN, et `/stats` montre le tampon.",
+        "it": "L'API HTTP locale accetta un campione di tipo WebSocket e un frame CAN, e `/stats` mostra il buffer.",
+        "de": "Die lokale HTTP-API nimmt einen WebSocket-artigen Messwert und einen CAN-Rahmen an, und `/stats` zeigt den Puffer.",
+        "zh": "本地 HTTP API 接收一个 WebSocket 类型的样本和一个 CAN 帧，`/stats` 显示缓冲区。",
+        "ja": "ローカル HTTP API が WebSocket 形式のサンプルと CAN フレームを受け付け、`/stats` がバッファを示します。",
+        "pt": "A API HTTP local aceita uma amostra do tipo WebSocket e uma trama CAN, e `/stats` mostra a memória intermédia."
+      }
+    }
+  ]
+}

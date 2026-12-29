@@ -121,6 +121,16 @@ flowchart LR
 * **Perché la deduplicazione è un package `dedup` separato, indicizzato su un `Sequence` opzionale, non un hash del contenuto stesso del campione.** Una riconnessione reale reinvia gli stessi identici byte, quindi l'hashing del contenuto funzionerebbe per quel caso - ma inghiottirebbe anche silenziosamente due campioni genuinamente diversi che per caso condividono tutti i campi (ad es. due letture di `0.0` a un secondo di distanza). Un numero di sequenza per produttore è ciò che un dispositivo reale deve già tracciare per i propri messaggi non confermati, quindi riutilizzarlo è il segnale onesto e reale - non una supposizione derivata da dati che in realtà non promettono unicità. `Sequence == 0`/omesso esclude completamente un produttore, quindi nulla del comportamento preesistente cambia per un dispositivo che non ne invia uno.
 * **Perché `sink.InvalidDataError` porta l'`Index` del campione rifiutato all'interno del lotto.** Trovato durante l'audit del codice (P1): `DatalakeSink.Write` invia un campione per richiesta HTTP e si ferma al primo fallimento, quindi quando DATALAKE restituisce un vero HTTP 400 per un campione specifico, `Write` marca la posizione di quel campione nel lotto sull'errore stesso prima di restituirlo. `FlushOnce` usa questo per mettere in quarantena (scartare permanentemente, mai rimettere in coda) esattamente quel campione - riprovare gli stessi byte rifiutati non può mai avere successo - continuando comunque a rimettere in coda normalmente il resto del lotto, invece che l'intero lotto venga ritentato (e ribloccato) per sempre dietro un campione avvelenato. `quarantined` in `GET /stats` conta ogni campione scartato in questo modo, separatamente da `invalidDataErrors` (tentativi di flush, non campioni) e da `dropped` (un limite di capacità del buffer pieno, non un rifiuto permanente) - quindi niente di tutto ciò è uno scarto silenzioso, e `invalidDataErrors` contro `transportErrors` permette comunque a un operatore di distinguere "DATALAKE sta rifiutando i nostri dati" da "la rete verso DATALAKE è inattiva" senza dover indovinare dai log.
 
+## 🖼️ Schermate
+
+Catturate su un banco di prova con dati di esempio inventati e senza alcuna installazione reale dietro.
+
+<p align="center">
+  <img src="images/screenshots/ingest.png" alt="Ingresso della telemetria" width="100%">
+</p>
+
+<p align="center"><em>L'API HTTP locale accetta un campione di tipo WebSocket e un frame CAN, e `/stats` mostra il buffer.</em></p>
+
 ## 🔒 Sicurezza e protezione
 
 | Minaccia | Difesa | Dove |
@@ -247,7 +257,7 @@ HYDRA-UMC-TELEMETRY-COLLECTOR/
 │   ├── spool/                 Coda opzionale su disco che conserva i campioni di una lunga interruzione della destinazione
 │   └── api/                   Handler JSON/HTTP semplici che avvolgono il collector
 ├── docs/                      documenti del progetto
-├── images/                    Media e diagrammi
+├── images/                    Banner e schermate del README
 ├── systemd/                   unità di servizio
 ├── tools/                     strumenti del progetto e controlli della CI
 ├── .github/                   workflow di CI e modelli di segnalazione

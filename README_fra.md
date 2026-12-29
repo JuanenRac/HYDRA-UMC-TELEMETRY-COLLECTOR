@@ -121,6 +121,16 @@ flowchart LR
 * **Pourquoi la déduplication est un package `dedup` séparé, indexé sur un `Sequence` optionnel, et non un hachage du contenu de l'échantillon lui-même.** Une vraie reconnexion renvoie les mêmes octets identiques, donc le hachage de contenu fonctionnerait pour ce cas - mais il avalerait aussi silencieusement deux échantillons réellement différents qui partagent par hasard tous les champs (par ex. deux lectures de `0.0` à une seconde d'intervalle). Un numéro de séquence par producteur est ce qu'un vrai appareil doit déjà suivre pour ses propres messages non acquittés, donc le réutiliser est le signal honnête et réel - pas une supposition tirée de données qui ne promettent pas réellement l'unicité. `Sequence == 0`/omis exclut entièrement un producteur, donc rien du comportement préexistant ne change pour un appareil qui n'en envoie pas.
 * **Pourquoi `sink.InvalidDataError` porte l'`Index` de l'échantillon rejeté dans le lot.** Trouvé en auditant le code (P1) : `DatalakeSink.Write` envoie un échantillon par requête HTTP et s'arrête au premier échec, donc lorsque DATALAKE renvoie un vrai HTTP 400 pour un échantillon précis, `Write` marque la position de cet échantillon dans le lot sur l'erreur elle-même avant de la renvoyer. `FlushOnce` s'en sert pour mettre en quarantaine (abandonner définitivement, ne jamais remettre en file) exactement cet échantillon - réessayer les mêmes octets rejetés ne peut jamais réussir - tout en continuant à remettre en file le reste du lot normalement, plutôt que de réessayer (et de rebloquer) le lot entier pour toujours derrière un échantillon empoisonné. `quarantined` dans `GET /stats` comptabilise chaque échantillon ainsi abandonné, séparément de `invalidDataErrors` (des tentatives de flush, pas des échantillons) et de `dropped` (une limite de capacité du tampon plein, pas un rejet définitif) - rien de tout cela n'est donc un abandon silencieux, et `invalidDataErrors` face à `transportErrors` permet toujours à un opérateur de distinguer « DATALAKE rejette nos données » de « le réseau vers DATALAKE est en panne » sans avoir à deviner à partir des logs.
 
+## 🖼️ Captures d'écran
+
+Capturées sur un banc d'essai avec des données d'exemple fictives et sans installation réelle derrière.
+
+<p align="center">
+  <img src="images/screenshots/ingest.png" alt="Réception de la télémétrie" width="100%">
+</p>
+
+<p align="center"><em>L'API HTTP locale accepte une mesure de type WebSocket et une trame CAN, et `/stats` montre le tampon.</em></p>
+
 ## 🔒 Sécurité et protection
 
 | Menace | Défense | Où |
@@ -247,7 +257,7 @@ HYDRA-UMC-TELEMETRY-COLLECTOR/
 │   ├── spool/                 File optionnelle sur disque qui garde les échantillons d'une longue panne de la destination
 │   └── api/                   Handlers JSON/HTTP simples encapsulant le collecteur
 ├── docs/                      documents du projet
-├── images/                    Médias et diagrammes
+├── images/                    Bannière et captures du README
 ├── systemd/                   unité de service
 ├── tools/                     outils du projet et vérifications de la CI
 ├── .github/                   workflow de CI et modèles de tickets

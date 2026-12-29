@@ -121,6 +121,16 @@ flowchart LR
 * **Why deduplication is a separate `dedup` package, keyed on an optional `Sequence`, not a hash of the sample's own content.** A real reconnect resends the identical bytes, so content-hashing would work for that case - but it would also silently swallow two genuinely different samples that happen to share every field (e.g. two `0.0` readings a second apart). A per-producer sequence number is what a real device already has to track its own unacked messages, so reusing it is the honest, real signal - not a guess derived from data that doesn't actually promise uniqueness. `Sequence == 0`/omitted opts a producer out entirely, so nothing about pre-existing behavior changed for a device that doesn't send one.
 * **Why `sink.InvalidDataError` carries the rejected sample's own batch `Index`.** Found while auditing the code (P1): `DatalakeSink.Write` sends one sample per HTTP request and stops at the first failure, so when DATALAKE returns a real HTTP 400 for one specific sample, `Write` stamps that sample's position in the batch onto the error before returning it. `FlushOnce` uses this to quarantine (permanently drop, never requeue) exactly that one sample - retrying identical rejected bytes can never succeed - while still requeuing the rest of the batch normally, instead of the whole batch being retried (and re-blocked) forever behind one poisoned sample. `GET /stats`'s `quarantined` counts every sample discarded this way, separate from `invalidDataErrors` (flush attempts, not samples) and from `dropped` (a full-buffer capacity limit, not a permanent rejection) - so nothing about this is a silent discard, and `invalidDataErrors` vs. `transportErrors` still lets an operator tell "DATALAKE is rejecting our data" apart from "the network to DATALAKE is down" without guessing from logs.
 
+## 🖼️ Screenshots
+
+Captured on a test bench with made-up sample data and no real installation behind them.
+
+<p align="center">
+  <img src="images/screenshots/ingest.png" alt="Telemetry intake" width="100%">
+</p>
+
+<p align="center"><em>A WebSocket-style sample and a CAN frame are accepted by the local HTTP API, and `/stats` shows the buffer.</em></p>
+
 ## 🔒 Security & Safety
 
 | Threat | Defence | Where |
@@ -246,7 +256,7 @@ HYDRA-UMC-TELEMETRY-COLLECTOR/
 │   ├── spool/                 Optional on-disk queue that holds the samples of a long sink outage
 │   └── api/                   Plain JSON/HTTP handlers wrapping the collector
 ├── docs/                      documents of the project
-├── images/                    Media and diagrams
+├── images/                    README banner and screenshots
 ├── systemd/                   service unit
 ├── tools/                     project tools and CI checks
 ├── .github/                   CI workflow and issue templates
