@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- READMEs: the safety note says which real machines motion commands have moved (a 3D printer and a pick and place machine, not a CNC or a laser).
+
 ### Fixed
 
 - The test of the graceful stop of the gRPC server waits until the server is serving before it stops it. It could fail at random with "the listener is still open after GracefulStop", because the stop could arrive before `Serve` had taken the listener.
