@@ -30,6 +30,21 @@ var MaxFutureSkew = 5 * time.Minute
 // the key of every table downstream.
 const MaxSourceIDLength = 128
 
+// The limits every input shares. Without them one request body could hold a sample of a megabyte, and a buffer
+// of ten thousand of those is more memory than the service is allowed to use.
+const (
+	MaxKindLength      = 128
+	MaxFieldNameLength = 128
+	MaxFields          = 64
+)
+
+// What HYDRA-UMC-DATALAKE does not store is refused here, with a 400 to the producer that sent it, instead of
+// being accepted and rejected later: a sequence beyond 2^53-1 and a date beyond the year 9999.
+const (
+	MaxSequence    uint64 = 1<<53 - 1
+	MaxTimestampMs int64  = 253_402_300_799_999
+)
+
 // Sample is one normalized telemetry reading.
 type Sample struct {
 	SourceID  string             `json:"sourceId"`  // e.g. "robot-1", "vision-node-1"
@@ -50,6 +65,19 @@ type Sample struct {
 // enforce it individually (a bug in one parser would silently produce
 // bad samples otherwise).
 func (s Sample) Validate() error {
+	if err := s.ValidateStored(); err != nil {
+		return err
+	}
+	if MaxFutureSkew > 0 && s.Timestamp > nowFunc()+MaxFutureSkew.Milliseconds() {
+		return ErrImplausibleTimestamp
+	}
+	return nil
+}
+
+// ValidateStored is Validate without the comparison with the clock of this machine: for a sample that was already
+// accepted once and is read back (the disk spool). A board without a battery-backed clock that starts before it has
+// the time would otherwise take everything it had kept for "from the future" and throw it away.
+func (s Sample) ValidateStored() error {
 	if s.SourceID == "" {
 		return ErrMissingSourceID
 	}
@@ -62,14 +90,20 @@ func (s Sample) Validate() error {
 	if s.Timestamp <= 0 {
 		return ErrInvalidTimestamp
 	}
-	if s.Timestamp < MinPlausibleTimestampMs {
+	if s.Timestamp < MinPlausibleTimestampMs || s.Timestamp > MaxTimestampMs {
 		return ErrImplausibleTimestamp
 	}
-	if MaxFutureSkew > 0 && s.Timestamp > nowFunc()+MaxFutureSkew.Milliseconds() {
-		return ErrImplausibleTimestamp
+	if len(s.Kind) > MaxKindLength {
+		return ErrKindTooLong
+	}
+	if s.Sequence > MaxSequence {
+		return ErrSequenceTooLarge
+	}
+	if len(s.Fields) > MaxFields {
+		return ErrTooManyFields
 	}
 	for key, value := range s.Fields {
-		if key == "" || math.IsNaN(value) || math.IsInf(value, 0) {
+		if key == "" || len(key) > MaxFieldNameLength || math.IsNaN(value) || math.IsInf(value, 0) {
 			return ErrInvalidField
 		}
 	}

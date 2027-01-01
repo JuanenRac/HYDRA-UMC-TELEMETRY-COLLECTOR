@@ -13,4 +13,7 @@ var (
 	ErrInvalidSourceID      = errors.New("telemetry: sample has an invalid sourceId (at most 128 visible ASCII characters)")
 	ErrImplausibleTimestamp = errors.New("telemetry: sample timestamp is not plausible (milliseconds since the epoch, not seconds, and not in the future)")
 	ErrInvalidCANFrame      = errors.New("telemetry: invalid CAN frame")
+	ErrKindTooLong          = errors.New("telemetry: sample has a kind longer than 128 bytes")
+	ErrTooManyFields        = errors.New("telemetry: sample has more than 64 fields")
+	ErrSequenceTooLarge     = errors.New("telemetry: sample has a sequence above 2^53-1")
 )

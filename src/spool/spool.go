@@ -47,6 +47,34 @@ type Entry struct {
 	End    int64
 }
 
+// syncFile and syncDir put what was written on the disk itself; the tests watch them.
+var (
+	syncFile = func(f *os.File) error { return f.Sync() }
+	syncDir  = func(path string) error {
+		d, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		// not every system lets a folder be synced; what matters there is the file, synced before
+		_ = d.Sync()
+		return nil
+	}
+)
+
+// writeSynced writes a whole file and does not answer until it is on the disk.
+func writeSynced(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return err
+	}
+	_, werr := file.Write(data)
+	if werr == nil {
+		werr = syncFile(file)
+	}
+	return errors.Join(werr, file.Close())
+}
+
 // File is a spool kept in a single file.
 type File struct {
 	mu       sync.Mutex
@@ -56,6 +84,15 @@ type File struct {
 	read     int64 // offset of the first line not yet delivered
 	pending  int   // lines between read and size
 	base     int64 // bytes cut off the front so far: the offsets given out count them, so they stay good after a cut
+	damaged  int64 // lines that were not a sample and were discarded
+	counted  int64 // offset (with base) up to which damaged lines were counted
+}
+
+// Damaged is how many lines of the file were not a sample and were discarded.
+func (f *File) Damaged() int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.damaged
 }
 
 // Open opens (or creates) the spool at path, limited to maxBytes of unsent data. What a
@@ -68,6 +105,14 @@ func Open(path string, maxBytes int64) (*File, error) {
 		return nil, fmt.Errorf("spool: %w", err)
 	}
 	f := &File{path: path, maxBytes: maxBytes}
+	// A file that cannot be written (a service unit with a read-only disk) is said now, not at the first outage.
+	probe, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	if err != nil {
+		return nil, fmt.Errorf("spool: cannot write %s: %w", path, err)
+	}
+	if err := probe.Close(); err != nil {
+		return nil, fmt.Errorf("spool: cannot write %s: %w", path, err)
+	}
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -151,6 +196,10 @@ func (f *File) Append(samples []telemetry.Sample) error {
 		return fmt.Errorf("spool: %w", err)
 	}
 	n, werr := file.Write(buf.Bytes())
+	if werr == nil {
+		// counted as kept only once it would survive a power cut
+		werr = syncFile(file)
+	}
 	cerr := file.Close()
 	if werr != nil || cerr != nil || n != buf.Len() {
 		// a partial write would leave a torn line: cut it off again
@@ -215,8 +264,12 @@ func (f *File) Next(max int) ([]Entry, error) {
 		if len(line) > 0 && line[len(line)-1] == '\n' {
 			offset += int64(len(line))
 			var s telemetry.Sample
-			if json.Unmarshal(bytes.TrimSpace(line), &s) == nil && s.Validate() == nil {
+			if json.Unmarshal(bytes.TrimSpace(line), &s) == nil && s.ValidateStored() == nil {
 				out = append(out, Entry{Sample: s, End: f.base + offset})
+			} else if f.base+offset > f.counted {
+				// the clock is not asked again (see ValidateStored): only a line that is not a sample is damaged
+				f.damaged++
+				f.counted = f.base + offset
 			}
 		}
 		if err != nil {
@@ -279,10 +332,11 @@ func (f *File) compactLocked() bool {
 		return false
 	}
 	temp := f.path + ".compact"
-	if os.WriteFile(temp, data[f.read:f.size], 0o640) != nil || f.saveOffset(0) != nil || os.Rename(temp, f.path) != nil {
+	if writeSynced(temp, data[f.read:f.size]) != nil || f.saveOffset(0) != nil || os.Rename(temp, f.path) != nil {
 		_ = os.Remove(temp)
 		return false
 	}
+	_ = syncDir(filepath.Dir(f.path))
 	f.base += f.read
 	f.size, f.read = f.size-f.read, 0
 	return true

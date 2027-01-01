@@ -20,7 +20,12 @@ Type=simple
 User=hydra-umc-telemetry-collector
 Group=hydra-umc-telemetry-collector
 WorkingDirectory=/opt/hydra-umc/telemetry-collector
-ExecStart=/opt/hydra-umc/telemetry-collector/telemetry-collector --addr 127.0.0.1:8092 --datalake-url http://127.0.0.1:8095
+# Optional: the tokens (HYDRA_UMC_TELEMETRY_COLLECTOR_TOKEN, HYDRA_UMC_DATALAKE_TOKEN, ...) go here, not on the
+# command line. The service starts without the file.
+EnvironmentFile=-/etc/hydra-umc/telemetry-collector.env
+# The only folder the service may write (ProtectSystem=strict below): a datalake outage is kept there on disk.
+StateDirectory=hydra-umc-telemetry-collector
+ExecStart=/opt/hydra-umc/telemetry-collector/telemetry-collector --addr 127.0.0.1:8092 --datalake-url http://127.0.0.1:8095 --spool /var/lib/hydra-umc-telemetry-collector/spool.jsonl
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

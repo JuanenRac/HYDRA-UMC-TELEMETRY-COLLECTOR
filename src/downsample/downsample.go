@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/JuanenRac/HYDRA-UMC-TELEMETRY-COLLECTOR/telemetry"
 )
@@ -108,11 +109,13 @@ type Aggregator struct {
 	folded  int64
 	emitted int64
 	late    int64
+	// serial numbers every bucket that leaves, starting from the time this process began (ms * 1000)
+	serial uint64
 }
 
 // New builds an Aggregator; with no rules it handles nothing.
 func New(rules map[string]Rule) *Aggregator {
-	return &Aggregator{rules: rules, open: map[key]*bucket{}}
+	return &Aggregator{rules: rules, open: map[key]*bucket{}, serial: uint64(time.Now().UnixMilli()) * 1000}
 }
 
 // Handles reports whether the kind is downsampled.
@@ -238,8 +241,13 @@ func (a *Aggregator) closeLocked(k key) {
 	a.emitted++
 }
 
+// finish turns a bucket into its sample. Every one carries its own sequence number: DATALAKE tells points apart by
+// (source, kind, field, timestamp, sequence), so what arrives after a bucket already left (a late sample, or the
+// rest of the interval after a restart) is a row of its own and never replaces the average already stored.
 func (a *Aggregator) finish(b *bucket) telemetry.Sample {
 	out := b.sample
+	a.serial++
+	out.Sequence = a.serial
 	out.Fields = make(map[string]float64, len(b.fields))
 	for name, acc := range b.fields {
 		switch b.rule.Function {

@@ -18,7 +18,7 @@ GPL-3.0-or-later - see LICENSE
   <img src="https://img.shields.io/badge/License-GPL%203.0--or--later-blue.svg" alt="GPL 3.0 or later">
   <img src="https://img.shields.io/badge/Language-Go-orange.svg" alt="Language">
   <img src="https://img.shields.io/badge/Protocol-CAN%20%2F%20WebSocket-yellow.svg" alt="Protocol">
-  <img src="https://img.shields.io/badge/Tests-293%20passing-2ea44f.svg" alt="Tests">
+  <img src="https://img.shields.io/badge/Tests-309%20passing-2ea44f.svg" alt="Tests">
   <img src="https://img.shields.io/badge/Version-0.2.7-0f6cbd.svg" alt="Version">
   <img src="https://img.shields.io/badge/Maturity-functional-0F6CBD.svg" alt="Maturity">
 </p>
@@ -35,7 +35,7 @@ GPL-3.0-or-later - see LICENSE
 |---|---|
 | Version | `0.2.7` |
 | Maturity | Functional |
-| Tests | 293 (`go test ./...`) |
+| Tests | 309 (`go test ./...`) |
 | Stack | Go / CAN/WebSocket parsers / bounded FIFO buffer / HTTP API |
 | Target | The Raspberry Pi CM5 of a HYDRA-UMC cell |
 | On real hardware | Not applicable: nothing here runs on hardware |
@@ -51,7 +51,7 @@ Each line is one part of this repository and the light says how far it is today.
 | Area | State | What it means here |
 |---|---|---|
 | Software | 🟡 | Works for its main purpose; the honesty check of this README lists what is still missing |
-| Tests | 🟢 | 293 automated tests, run on every change |
+| Tests | 🟢 | 309 automated tests, run on every change |
 | Real hardware | ⚪ | Not applicable: nothing here runs on hardware |
 | Interface and protocols | 🟡 | The routes or messages it offers are documented and tested with a client; not every client has used them yet |
 | Integration | 🟡 | It runs together with the other services on the CM5 test bench and its messages follow the shared contracts of the SDK |
@@ -80,6 +80,7 @@ It normalizes and de-duplicates heterogeneous inputs, so that readings such as a
 * 🧰 **Outages, priorities and protected metrics (all optional):** `-spool <file>` keeps the samples of a long datalake outage on disk (bounded by `-spool-max-bytes`) and replays them first when it answers again; `-priority kind=level,...` lets a full buffer drop the least important queued sample for a more important one (counted in `evicted`); `-datalake-permanent-statuses 401,403,404` discards instead of retrying for ever; `-metrics-token` makes `GET /stats` and `GET /metrics` require a bearer token. They report the latency of the last and the slowest flush and the age of the oldest buffered sample. All are off by default. *(implemented)*
 * 📉 **Downsampling per kind (optional, off by default):** `-downsample kind=intervalMs[:function]` folds the samples of a high-frequency kind into one sample per time bucket and source (mean, min, max, last or sum of every field) before they are buffered. A closed bucket is never lost when the buffer is full, open buckets are delivered on shutdown, and `/stats` and `/metrics` count the folded samples.
 * 🚨 **Stream to the anomaly detector (optional, off by default):** `-anomaly-url` with `-anomaly-rules kind/field=window` collects the values of a signal per source and sends each full window to HYDRA-UMC-ANOMALY-DETECTOR as soon as the datalake has confirmed the samples, besides the batch path. It is best effort: a bounded queue drops the new window when full, an unreachable detector or a series without a baseline only raises a counter, and the delivery to the datalake is never held up. `/stats` reports `anomaly`. The windows can overlap: `kind/field=window@percent` (or `-anomaly-overlap`) repeats that share of each window in the next one, from 0 (the default, no overlap) to 90, and every sample is still kept and counted once.
+* 🛟 **Nothing is lost quietly:** one rejected sample does not stop the rest, a stop delivers the buffer or keeps it in the spool, `/stats` says when and why deliveries fail, and a restarted producer is not taken for a resend. *(implemented)*
 * 🩺 **A uniform `GET /health`, closed by default:** `-health-open` (or `HYDRA_UMC_TELEMETRY_COLLECTOR_HEALTH_OPEN=1`) makes the service answer `GET /health` with `{"status": "ok", "service": ..., "version": ...}`, the same body in every service of the family; without the switch the route answers `404` like a route that does not exist. A caller that is not on loopback must present the bearer token of the service, and the body carries no path, configuration or secret.
 * 🪪 **The identity of HYDRA-UMC-SERVER, off by default:** `-identity-key-file FILE` (or `HYDRA_UMC_TELEMETRY_COLLECTOR_IDENTITY_KEY_FILE=FILE`) makes the service accept the signed token that the server issues at login, next to its own token: a viewer may read but not change, and a request with no credential is refused even on loopback. Without the switch nothing changes.
 
@@ -168,7 +169,7 @@ Requires Go 1.24 or newer.
 
 ## 🧪 Testing
 
-293 automated tests run with `cd src && go test ./...`. They need no hardware and nothing outside this machine.
+309 automated tests run with `cd src && go test ./...`. They need no hardware and nothing outside this machine.
 
 The CI runs `HYDRA_UMC_CI=1 python tools/ci_validate.py`, which checks the manifest, the documents, the eight READMEs and the pictures.
 

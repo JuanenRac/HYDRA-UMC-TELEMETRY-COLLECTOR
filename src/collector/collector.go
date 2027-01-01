@@ -14,6 +14,8 @@ package collector
 import (
 	"context"
 	"errors"
+	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -87,6 +89,13 @@ type Stats struct {
 	LateBuckets int64
 	// AggregateBacklog is how many closed buckets wait for room in the buffer.
 	AggregateBacklog int
+	// DeliveryFailing is true while the last delivery to the sink failed. LastFlushError and LastFlushErrorAtMs
+	// are the text and the time of the most recent failure, kept after it recovers.
+	DeliveryFailing    bool
+	LastFlushError     string
+	LastFlushErrorAtMs int64
+	// SpoolDamaged counts lines of the disk spool that were not a sample and were discarded.
+	SpoolDamaged int64
 }
 
 type Collector struct {
@@ -114,6 +123,78 @@ type Collector struct {
 
 	agg   *downsample.Aggregator
 	aggMu sync.Mutex
+
+	errMu     sync.Mutex
+	failures  int // deliveries failed in a row
+	lastError string
+	lastErrAt time.Time
+	loggedAt  time.Time
+	// rejectedLoggedAt limits the line about samples the sink refuses
+	rejectedLoggedAt time.Time
+
+	shutdownTimeout time.Duration
+}
+
+// DefaultShutdownTimeout is how long the last delivery of a stopping collector may take.
+const DefaultShutdownTimeout = 10 * time.Second
+
+// quarantineBudget is how long one flush goes on after the sink rejected a sample. It moves to the next one at
+// once: one rejected sample per turn would let a single producer fill the buffer and starve all the others.
+const quarantineBudget = 5 * time.Second
+
+// errorLogEvery limits how often a failure that goes on is written to the log again.
+const errorLogEvery = time.Minute
+
+// SetShutdownTimeout changes DefaultShutdownTimeout; call it before the collector runs.
+func (c *Collector) SetShutdownTimeout(d time.Duration) {
+	if d > 0 {
+		c.shutdownTimeout = d
+	}
+}
+
+// noteDelivery writes the first failure of a run and its end to the log (and a reminder once a minute), and keeps
+// the last error for /stats.
+func (c *Collector) noteDelivery(err error) {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	if err == nil {
+		if c.failures > 0 {
+			log.Printf("[telemetry-collector] delivery to the sink works again after %d failed attempt(s)", c.failures)
+		}
+		c.failures = 0
+		return
+	}
+	now := time.Now()
+	text := strings.Map(func(r rune) rune {
+		if r < 0x20 {
+			return ' '
+		}
+		return r
+	}, err.Error())
+	if len(text) > 300 {
+		text = text[:300] + "..."
+	}
+	c.lastError, c.lastErrAt = text, now
+	if _, rejected := sink.AsInvalidData(err); rejected {
+		// the sink answers and refused one sample: said in the log, but delivery is not down
+		if now.Sub(c.rejectedLoggedAt) >= errorLogEvery {
+			c.rejectedLoggedAt = now
+			log.Printf("[telemetry-collector] the sink refused a sample, which is discarded: %s", text)
+		}
+		return
+	}
+	c.failures++
+	if c.failures == 1 || now.Sub(c.loggedAt) >= errorLogEvery {
+		c.loggedAt = now
+		log.Printf("[telemetry-collector] delivery to the sink failed (%d in a row): %s", c.failures, text)
+	}
+}
+
+// Degraded is true while the last delivery to the sink failed.
+func (c *Collector) Degraded() bool {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	return c.failures > 0
 }
 
 // aggregateGraceMs is how long after the end of a bucket Run closes it when no later sample arrived.
@@ -193,6 +274,7 @@ func (c *Collector) write(batch []telemetry.Sample) error {
 	err := c.sink.Write(batch)
 	elapsed := time.Since(started).Nanoseconds()
 	c.lastFlushNanos.Store(elapsed)
+	c.noteDelivery(err)
 	for {
 		current := c.maxFlushNanos.Load()
 		if elapsed <= current || c.maxFlushNanos.CompareAndSwap(current, elapsed) {
@@ -203,11 +285,12 @@ func (c *Collector) write(batch []telemetry.Sample) error {
 }
 
 // replaySpool delivers one batch of spooled samples. alive is false when the sink did not accept
-// the batch for a transport reason, so the caller knows not to try the sink again this round.
-func (c *Collector) replaySpool(batchSize int) (delivered int, alive bool) {
+// the batch for a transport reason, so the caller knows not to try the sink again this round; rejected
+// is true when the sink refused one sample for good and the rest can be tried at once.
+func (c *Collector) replaySpool(batchSize int) (delivered int, alive, rejected bool) {
 	entries, err := c.spool.Next(batchSize)
 	if err != nil || len(entries) == 0 {
-		return 0, err == nil
+		return 0, err == nil, false
 	}
 	batch := make([]telemetry.Sample, len(entries))
 	for i, e := range entries {
@@ -220,18 +303,19 @@ func (c *Collector) replaySpool(batchSize int) (delivered int, alive bool) {
 			c.invalidDataErrors.Add(1)
 			c.quarantined.Add(1)
 			c.spool.Ack(entries[invalid.Index].End)
-			return 0, true
+			c.flushed.Add(int64(invalid.Index))
+			return invalid.Index, true, true
 		}
 		c.transportErrors.Add(1)
 		if partial, ok := sink.AsPartialWrite(err); ok && partial.Succeeded > 0 && partial.Succeeded <= len(entries) {
 			c.spool.Ack(entries[partial.Succeeded-1].End)
 			c.flushed.Add(int64(partial.Succeeded))
 		}
-		return 0, false
+		return 0, false, false
 	}
 	c.spool.Ack(entries[len(entries)-1].End)
 	c.flushed.Add(int64(len(batch)))
-	return len(batch), true
+	return len(batch), true, false
 }
 
 // New builds a Collector backed by a bounded buffer of the given
@@ -241,6 +325,8 @@ func New(bufferCapacity int, s sink.Sink) *Collector {
 		buf:   buffer.New(bufferCapacity),
 		sink:  s,
 		dedup: dedup.New(dedupWindow),
+
+		shutdownTimeout: DefaultShutdownTimeout,
 	}
 }
 
@@ -316,7 +402,7 @@ func (c *Collector) ingest(s telemetry.Sample) error {
 	// rejected once for a full buffer could never be accepted on any
 	// later retry, since dedup had already marked it "seen" regardless
 	// of whether it was ever really buffered).
-	allowed, err := c.dedup.AllowThen(s.SourceID, s.Sequence, func() error {
+	allowed, err := c.dedup.AllowThenAt(s.SourceID, s.Sequence, s.Timestamp, func() error {
 		return c.accept(s)
 	})
 	if !allowed {
@@ -360,33 +446,51 @@ func (c *Collector) ingest(s telemetry.Sample) error {
 // Returns the number of samples actually flushed (0 on failure or an
 // empty buffer).
 func (c *Collector) FlushOnce(batchSize int) int {
+	deadline := time.Now().Add(quarantineBudget)
+	total := 0
+	for {
+		delivered, rejected := c.flushRound(batchSize)
+		total += delivered
+		if !rejected || time.Now().After(deadline) {
+			return total
+		}
+	}
+}
+
+// flushRound is one delivery; rejected is true when the sink refused one sample for good, which was discarded,
+// so what is left can be delivered without waiting for the next turn.
+func (c *Collector) flushRound(batchSize int) (int, bool) {
 	delivered := 0
 	// With a spool, what an earlier outage left on disk goes first. If the sink is still down
 	// the new batch is spooled too (below) instead of being tried against it again.
 	sinkDown := false
 	if c.spool != nil && c.spool.Pending() > 0 {
-		var alive bool
-		delivered, alive = c.replaySpool(batchSize)
+		var alive, rejected bool
+		delivered, alive, rejected = c.replaySpool(batchSize)
+		if rejected {
+			return delivered, true
+		}
 		// Whatever is still on disk is older than what is in memory: while any of it is left, the new batch
 		// queues behind it on the spool instead of overtaking it, so each producer's order survives an outage.
 		sinkDown = !alive || c.spool.Pending() > 0
 	}
-	return delivered + c.flushBuffer(batchSize, sinkDown)
+	sent, rejected := c.flushBuffer(batchSize, sinkDown)
+	return delivered + sent, rejected
 }
 
-func (c *Collector) flushBuffer(batchSize int, sinkDown bool) int {
+func (c *Collector) flushBuffer(batchSize int, sinkDown bool) (int, bool) {
 	// The batch keeps its slots reserved until it is settled, so what is
 	// ingested while it is being written cannot take the room it needs to
 	// come back to on a failure: a sink outage makes the buffer fill up (and
 	// ingestion answer 503) instead of discarding the oldest samples.
 	batch := c.buf.DrainReserved(batchSize)
 	if len(batch) == 0 {
-		return 0
+		return 0, false
 	}
 	if sinkDown && c.spool != nil && c.spool.Append(batch) == nil {
 		c.spooled.Add(int64(len(batch)))
 		c.buf.Settle(len(batch), nil)
-		return 0
+		return 0, false
 	}
 	if err := c.write(batch); err != nil {
 		c.flushErrors.Add(1)
@@ -402,7 +506,13 @@ func (c *Collector) flushBuffer(batchSize int, sinkDown bool) int {
 			if dropped > 0 {
 				c.dropped.Add(int64(dropped))
 			}
-			return 0
+			// only a sample that was identified and discarded lets the next round make progress; the sink stored
+			// the ones before it (it writes a batch in order and stops at the first it refuses)
+			if invalid.Index < 0 || invalid.Index >= len(batch) {
+				return 0, false
+			}
+			c.flushed.Add(int64(invalid.Index))
+			return invalid.Index, true
 		}
 		c.transportErrors.Add(1)
 		// TEL-XX: a real partial-success signal - DatalakeSink's own
@@ -427,17 +537,17 @@ func (c *Collector) flushBuffer(batchSize int, sinkDown bool) int {
 			// a long outage waits on disk, not in memory: the buffer keeps taking new samples
 			c.spooled.Add(int64(len(toRequeue)))
 			c.buf.Settle(len(batch), nil)
-			return 0
+			return 0, false
 		}
 		dropped := c.buf.Settle(len(batch), toRequeue)
 		if dropped > 0 {
 			c.dropped.Add(int64(dropped))
 		}
-		return 0
+		return 0, false
 	}
 	c.buf.Settle(len(batch), nil)
 	c.flushed.Add(int64(len(batch)))
-	return len(batch)
+	return len(batch), false
 }
 
 // quarantineSample returns what has to be tried again after the sample at
@@ -463,13 +573,45 @@ func (c *Collector) Run(ctx context.Context, interval time.Duration, batchSize i
 	for {
 		select {
 		case <-ctx.Done():
-			c.closeBuckets(true)
-			c.FlushOnce(batchSize)
+			c.drain(batchSize)
 			return
 		case <-ticker.C:
 			c.closeBuckets(false)
 			c.FlushOnce(batchSize)
 		}
+	}
+}
+
+// drain delivers everything that was accepted before the process ends: batch after batch until the buffer is
+// empty, the sink stops answering or the time is up. What is left goes to the disk spool, and without one it is
+// counted in the log. The inputs must be stopped before (see main).
+func (c *Collector) drain(batchSize int) {
+	deadline := time.Now().Add(c.shutdownTimeout)
+	c.closeBuckets(true)
+	for c.buf.Len() > 0 && time.Now().Before(deadline) {
+		before := c.buf.Len()
+		sent := c.FlushOnce(batchSize)
+		c.closeBuckets(true)
+		if sent == 0 && c.buf.Len() >= before {
+			break
+		}
+	}
+	for c.spool != nil {
+		batch := c.buf.DrainReserved(batchSize)
+		if len(batch) == 0 {
+			break
+		}
+		if err := c.spool.Append(batch); err != nil {
+			c.buf.Settle(len(batch), batch)
+			log.Printf("[telemetry-collector] could not keep samples on disk while stopping: %v", err)
+			break
+		}
+		c.spooled.Add(int64(len(batch)))
+		c.buf.Settle(len(batch), nil)
+		c.closeBuckets(true)
+	}
+	if left := c.buf.Len(); left > 0 {
+		log.Printf("[telemetry-collector] %d accepted sample(s) could not be delivered and are lost", left)
 	}
 }
 
@@ -481,10 +623,17 @@ func (c *Collector) Stats() Stats {
 		}
 	}
 	var spoolPending int
-	var spoolBytes int64
+	var spoolBytes, spoolDamaged int64
 	if c.spool != nil {
-		spoolPending, spoolBytes = c.spool.Pending(), c.spool.Bytes()
+		spoolPending, spoolBytes, spoolDamaged = c.spool.Pending(), c.spool.Bytes(), c.spool.Damaged()
 	}
+	c.errMu.Lock()
+	failing, lastError := c.failures > 0, c.lastError
+	var lastErrorAt int64
+	if !c.lastErrAt.IsZero() {
+		lastErrorAt = c.lastErrAt.UnixMilli()
+	}
+	c.errMu.Unlock()
 	var folded, emitted, late int64
 	var backlog int
 	if c.agg != nil {
@@ -492,6 +641,11 @@ func (c *Collector) Stats() Stats {
 		backlog = c.agg.Backlog()
 	}
 	return Stats{
+		DeliveryFailing:    failing,
+		LastFlushError:     lastError,
+		LastFlushErrorAtMs: lastErrorAt,
+		SpoolDamaged:       spoolDamaged,
+
 		Downsampled:       folded,
 		Aggregates:        emitted,
 		LateBuckets:       late,

@@ -9,6 +9,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"net"
 	"net/url"
@@ -80,6 +81,18 @@ func healthOpenFromEnv() bool {
 		return true
 	}
 	return false
+}
+
+// secretsFromEnv fills each secret that was not given on the command line from its environment variable.
+func secretsFromEnv(secrets map[string]*string) {
+	given := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	environment := map[string]string{"token": tokenEnv, "datalake-token": datalakeTokenEnv, "metrics-token": metricsTokenEnv, "anomaly-token": anomalyTokenEnv}
+	for name, value := range secrets {
+		if !given[name] {
+			*value = os.Getenv(environment[name])
+		}
+	}
 }
 
 // datalakeTokenEnv supplies the bearer token sent to HYDRA-UMC-DATALAKE.

@@ -10,10 +10,10 @@ package main
 //
 // A service that listens on loopback with no token trusts that only this machine calls it. A browser on this machine breaks that: any web page
 // can point its own domain at 127.0.0.1 (DNS rebinding) and then read and post to the service as if it were part of that site. The browser
-// still says which name it asked for, in the Host header, and where the page came from, in Origin. So, while no credential is configured and
+// still says which name it asked for, in the Host header, and where the page came from, in Origin. So, while the route asked for needs no credential and
 // the service listens on loopback, a request is served only when those headers name this machine (localhost, a loopback address, or a name
-// listed in the environment variable HYDRA_UMC_TELEMETRY_COLLECTOR_ALLOWED_HOSTS, comma separated); anything else gets 421. A service with a token, or one that listens on
-// another address, is not affected.
+// listed in the environment variable HYDRA_UMC_TELEMETRY_COLLECTOR_ALLOWED_HOSTS, comma separated); anything else gets 421. A route with its own token, or a service that
+// listens on another address, is not affected.
 
 import (
 	"encoding/json"
@@ -63,6 +63,27 @@ func foreignHeader(r *http.Request, allowed string) string {
 		}
 	}
 	return ""
+}
+
+// guardRoutes applies the check route by route: a token protects only the routes that ask for it, so with the
+// ingest token set and no metrics token a foreign page must still not read /stats, and with only the metrics token
+// it must still not write. With the identity of the SERVER every route asks for a credential.
+func guardRoutes(next http.Handler, address, token, metricsToken string, identityOn bool) http.Handler {
+	open := guardHost(next, address, false)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		protected := identityOn
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/ingest/"):
+			protected = protected || token != ""
+		case r.URL.Path == "/stats" || r.URL.Path == "/metrics":
+			protected = protected || metricsToken != ""
+		}
+		if protected {
+			next.ServeHTTP(w, r)
+			return
+		}
+		open.ServeHTTP(w, r)
+	})
 }
 
 // guardHost wraps next with the check when the service listens on loopback (address) and asks callers for no credential.

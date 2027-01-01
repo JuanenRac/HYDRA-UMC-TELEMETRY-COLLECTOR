@@ -68,7 +68,7 @@ Ingests one telemetry sample already in this collector's own `Sample` JSON shape
 }
 ```
 
-`sourceId` and `kind` are required (non-empty) - see `Sample.Validate()` in [`telemetry/sample.go`](../src/telemetry/sample.go). `sourceId` has at most 128 visible ASCII characters. `timestamp` is Unix epoch **milliseconds**: a value below 100000000000 (a producer that sent seconds) and one more than `-max-future-skew` (default 5 minutes, `0` turns it off) ahead of this machine's clock are refused with `400`. Every key in `fields` must be non-empty, and every value must be a finite number - a `NaN`/`Infinity`/`-Infinity` value or an empty field name is rejected (`400`) rather than buffered and surfacing as a downstream error later. `POST /ingest/can` stamps each decoded frame with its arrival in milliseconds and with a growing `sequence` (`-can-sequence`, on by default; `false` sends none), so a burst of frames of one signal inside the same millisecond keeps distinct identities in the datalake. It runs through this exact same `Validate()` call after decoding, so a malformed CAN payload is rejected at the same boundary as malformed JSON. `sequence` (uint64, optional) is a real per-producer monotonic counter - see "Deduplication" below.
+`sourceId` and `kind` are required (non-empty) - see `Sample.Validate()` in [`telemetry/sample.go`](../src/telemetry/sample.go). `sourceId` has at most 128 visible ASCII characters. `timestamp` is Unix epoch **milliseconds**: a value below 100000000000 (a producer that sent seconds) and one more than `-max-future-skew` (default 5 minutes, `0` turns it off) ahead of this machine's clock are refused with `400`. Every key in `fields` must be non-empty, and every value must be a finite number - a `NaN`/`Infinity`/`-Infinity` value or an empty field name is rejected (`400`) rather than buffered and surfacing as a downstream error later. `POST /ingest/can` stamps each decoded frame with its arrival in milliseconds and with a growing `sequence` (`-can-sequence`, on by default; `false` sends none), so a burst of frames of one signal inside the same millisecond keeps distinct identities in the datalake. It runs through this exact same `Validate()` call after decoding, so a malformed CAN payload is rejected at the same boundary as malformed JSON. `sequence` (optional, at most 2^53-1, what the datalake can store) is a real per-producer monotonic counter - see "Deduplication" below. `kind` and every field name have at most 128 characters, and a sample has at most 64 fields: anything beyond that is a `400` here instead of being refused later by the datalake.
 
 **Responses** - same shape as `/ingest/can` above (`202` on success, `400` for malformed JSON or a failed `Validate()`, `503` if the buffer is full), plus:
 
@@ -84,7 +84,7 @@ A producer may attach an optional `sequence` (uint64) to each sample - a per-sou
 
 When `sequence` is provided, [`dedup.Tracker`](../src/dedup/dedup.go) remembers, per `sourceId`, the most recent sequence numbers within a bounded reorder window (256). A sequence already seen for that source - or one far enough behind the highest one accepted to be a stale replay rather than legitimate reordering - is rejected as a duplicate (`200 {"status": "duplicate"}`, counted in `GET /stats`'s `duplicates`, never re-buffered). This is the real mechanism behind "a device that reconnects and resends its last few unacked messages doesn't inflate ingest counts."
 
-A producer that **restarts** begins its counter again, far behind everything it sent before; its new samples are not rejected for as long as it takes to catch up. A sequence behind the window that is no larger than the window itself (the counter started over) is accepted as a restart at once, and so is the third of a run of increasing numbers that all fall behind the window (a counter that restarted somewhere else); the producer's state is then reset and `producerResets` in `GET /stats` goes up. An isolated old sequence, or old ones in no increasing order, stays a stale replay. At most 10000 producers are remembered: past that, the one that has been silent the longest is forgotten.
+A producer that **restarts** begins its counter again, far behind everything it sent before; its new samples are not rejected for as long as it takes to catch up. A sequence behind the window that is no larger than the window itself (the counter started over) is accepted as a restart at once, and so is the third of a run of increasing numbers that all fall behind the window (a counter that restarted somewhere else); the producer's state is then reset and `producerResets` in `GET /stats` goes up. An isolated old sequence, or old ones in no increasing order, stays a stale replay. A sequence already seen that carries a **later** `timestamp` is a restarted producer too, not a resend (a resend carries the same time). At most 10000 producers are remembered: past that, the one that has been silent the longest is forgotten.
 
 ---
 
@@ -107,7 +107,11 @@ A producer that **restarts** begins its counter again, far behind everything it 
   "producers": 12,
   "inFlight": 0,
   "bufferLen": 62,
-  "bufferCap": 4096
+  "bufferCap": 4096,
+  "spoolDamaged": 0,
+  "deliveryFailing": false,
+  "lastFlushError": "",
+  "lastFlushErrorAtMs": 0
 }
 ```
 
@@ -122,6 +126,8 @@ A producer that **restarts** begins its counter again, far behind everything it 
 - `quarantined` - samples discarded because the sink permanently rejected them.
 - `producerResets` / `producers` - producers whose counter started over (a restart) and producers currently remembered by the duplicate check.
 - `inFlight` - buffer slots held by the batch being delivered.
+- `deliveryFailing` / `lastFlushError` / `lastFlushErrorAtMs` - whether the last delivery failed, why and when. The log has the first failure, a reminder each minute and the recovery.
+- `spoolDamaged` - lines of the spool file that could not be read and were set aside.
 - `bufferLen` / `bufferCap` - current vs. maximum ring buffer occupancy.
 - `evicted` - queued samples dropped to make room for a more important one; only possible with `-priority` (see below), and not part of `dropped`.
 - `lastFlushMs` / `maxFlushMs` - how long the last and the slowest delivery of a batch to the sink took.
@@ -133,13 +139,14 @@ A producer that **restarts** begins its counter again, far behind everything it 
 
 | Flag | What it does |
 |---|---|
-| `-spool <file>` | A sink failure writes the batch to this file (one JSON line per sample) instead of keeping it in memory, so the buffer keeps accepting samples during a long outage. When the sink answers again the spool is replayed before anything newer. Bounded by `-spool-max-bytes` (default 256 MiB); a full spool falls back to keeping the batch in memory. What a previous run left in the file is replayed at start. Delivery is at least once: after a crash a batch can be delivered twice, and HYDRA-UMC-DATALAKE stores a point once per `(source, kind, field, timestamp)`. |
+| `-spool <file>` | A sink failure writes the batch to this file (one JSON line per sample) instead of keeping it in memory, so the buffer keeps accepting samples during a long outage. When the sink answers again the spool is replayed before anything newer. Bounded by `-spool-max-bytes` (default 256 MiB); a full spool falls back to keeping the batch in memory. What a previous run left in the file is replayed at start. A batch is written to the disk (`fsync`) before it counts as kept, and a spool that cannot be written stops the start. Delivery is at least once: after a crash a batch can be delivered twice, and HYDRA-UMC-DATALAKE stores a point once per `(source, kind, field, timestamp)`. |
 | `-priority kind=level,...` and `-priority-default <n>` | A full buffer drops the least important queued sample (the oldest among equals) to take a more important one; without it a full buffer refuses new samples with `503`. Dropped ones are counted in `evicted`. |
-| `-downsample kind=intervalMs[:function],...` | Folds the samples of a high-frequency kind (for example `vibration=1000:max`) into ONE sample per time bucket of that many milliseconds, per source, before they are buffered. The function is `mean` (default), `min`, `max`, `last` or `sum`, applied to every field; the sample that leaves carries the start of the bucket as its `timestamp`. A bucket closes when a later sample of the same source and kind arrives, or two seconds after its end when the producer went quiet, and every open bucket is delivered on shutdown. A closed bucket that finds the buffer full waits (`aggregateBacklog`) and new samples of that kind are refused with `503` once the backlog reaches the buffer capacity. A sample that arrives for a bucket older than the open one leaves as a bucket of its own (`lateBuckets`). Kinds that are not listed are untouched. |
+| `-downsample kind=intervalMs[:function],...` | Folds the samples of a high-frequency kind (for example `vibration=1000:max`) into ONE sample per time bucket of that many milliseconds, per source, before they are buffered. The function is `mean` (default), `min`, `max`, `last` or `sum`, applied to every field; the sample that leaves carries the start of the bucket as its `timestamp` and a `sequence` of its own, so a late or partial bucket never replaces the stored one. A bucket closes when a later sample of the same source and kind arrives, or two seconds after its end when the producer went quiet, and every open bucket is delivered on shutdown. A closed bucket that finds the buffer full waits (`aggregateBacklog`) and new samples of that kind are refused with `503` once the backlog reaches the buffer capacity. A sample that arrives for a bucket older than the open one leaves as a bucket of its own (`lateBuckets`). Kinds that are not listed are untouched. |
 | `-datalake-permanent-statuses 401,403,404` | HTTP client errors (400-499) from the datalake that discard the sample (it is counted as `quarantined`) instead of waiting for the configuration to be fixed. Default empty: they wait. |
 | `-metrics-token` | Makes `GET /stats` and `GET /metrics` require a bearer token. |
 | `-identity-key-file` | File with the signing key of HYDRA-UMC-SERVER: its signed tokens are accepted and nothing is open (off by default). |
-| `-health-open` / `HYDRA_UMC_TELEMETRY_COLLECTOR_HEALTH_OPEN` | Opens `GET /health` (closed by default: `404`). Open, it answers `{"status": "ok", "service": ..., "version": ...}` to a caller on loopback; "+SENT.replace("a bearer token of the service","the ingest token or the metrics token")+" |
+| `-health-open` / `HYDRA_UMC_TELEMETRY_COLLECTOR_HEALTH_OPEN` | Opens `GET /health` (closed by default: `404`). Open, it answers `{"status": "ok", "service": ..., "version": ...}` (`"degraded"`, still `200`, while the deliveries fail) to a caller on loopback; a caller from elsewhere needs the ingest token or the metrics token. |
+| `-shutdown-timeout` | How long a stop may take to deliver what is buffered (default 10 s). What cannot be delivered goes to `-spool`; without a spool the number of samples lost is logged. |
 
 ## Stream to the anomaly detector (all off by default)
 
@@ -156,6 +163,8 @@ The stream is best effort: it never blocks, retries or fails the delivery to the
 ---
 
 ## Errors
+
+An argument that is not an option (for example a value separated from its switch) stops the start with code `2`. Tokens given in the environment are never printed by `-h`. A route without a token of its own is answered only under the names of this machine: a foreign `Host` or `Origin` is a `421`.
 
 Startup settings are checked: `-buffer`, `-batch-size` and `-flush-interval` must be positive (a zero or negative one used to crash the flush loop or never drain the buffer). Any other path/method returns Go's default `405 Method Not Allowed` (with an `Allow` header) for a known path with the wrong verb, or `404 page not found` (stdlib `net/http` default) for an unknown path.
 
