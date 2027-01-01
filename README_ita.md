@@ -18,7 +18,7 @@ GPL-3.0-or-later - see LICENSE
   <img src="https://img.shields.io/badge/License-GPL%203.0--or--later-blue.svg" alt="GPL 3.0 or later">
   <img src="https://img.shields.io/badge/Language-Go-orange.svg" alt="Language">
   <img src="https://img.shields.io/badge/Protocol-CAN%20%2F%20WebSocket-yellow.svg" alt="Protocol">
-  <img src="https://img.shields.io/badge/Tests-293%20passing-2ea44f.svg" alt="Tests">
+  <img src="https://img.shields.io/badge/Tests-309%20passing-2ea44f.svg" alt="Tests">
   <img src="https://img.shields.io/badge/Version-0.2.7-0f6cbd.svg" alt="Version">
   <img src="https://img.shields.io/badge/Maturity-functional-0F6CBD.svg" alt="Maturity">
 </p>
@@ -35,7 +35,7 @@ GPL-3.0-or-later - see LICENSE
 |---|---|
 | Versione | `0.2.7` |
 | Maturità | Funzionale |
-| Test | 293 (`go test ./...`) |
+| Test | 309 (`go test ./...`) |
 | Tecnologia | Go / CAN/WebSocket parsers / bounded FIFO buffer / HTTP API |
 | Destinazione | Il Raspberry Pi CM5 di una cella HYDRA-UMC |
 | Su hardware reale | Non applicabile: nulla qui gira su hardware |
@@ -51,7 +51,7 @@ Ogni riga è una parte di questo repository e il semaforo dice a che punto è og
 | Area | Stato | Cosa significa qui |
 |---|---|---|
 | Software | 🟡 | Funziona per il suo scopo principale; la verifica di onestà di questo README elenca ciò che manca ancora |
-| Test | 🟢 | 293 test automatici, eseguiti a ogni modifica |
+| Test | 🟢 | 309 test automatici, eseguiti a ogni modifica |
 | Hardware reale | ⚪ | Non applicabile: nulla qui gira su hardware |
 | Interfaccia e protocolli | 🟡 | Le rotte o i messaggi offerti sono documentati e provati con un client; non tutti i client li hanno ancora usati |
 | Integrazione | 🟡 | Funziona insieme agli altri servizi sul banco prova CM5 e i suoi messaggi seguono i contratti condivisi dell'SDK |
@@ -80,6 +80,7 @@ Normalizza e deduplica ingressi eterogenei, così che misure come un picco di co
 * 🧰 **Interruzioni, priorità e metriche protette (tutto opzionale):** `-spool <file>` conserva su disco i campioni di una lunga interruzione del datalake (limitata da `-spool-max-bytes`) e li reinvia per primi quando risponde di nuovo; `-priority tipo=livello,...` permette a un buffer pieno di scartare il campione meno importante per uno più importante (contato in `evicted`); `-datalake-permanent-statuses 401,403,404` scarta invece di riprovare all'infinito; `-metrics-token` fa richiedere un token a `GET /stats` e `GET /metrics`. Riportano la latenza dell'ultimo e del più lento invio e l'età del campione più vecchio nel buffer. Tutto è disattivato per impostazione predefinita. *(implementato)*
 * 📉 **Riduzione dei campioni per tipo (facoltativa, disattivata per impostazione predefinita):** `-downsample tipo=intervalloMs[:funzione]` raggruppa i campioni di un tipo ad alta frequenza in un campione per intervallo di tempo e sorgente (media, minimo, massimo, ultimo o somma di ogni campo) prima di metterli nel buffer. Un intervallo chiuso non va mai perso quando il buffer è pieno, gli intervalli aperti vengono consegnati allo spegnimento, e `/stats` e `/metrics` contano i campioni raggruppati.
 * 🚨 **Flusso verso il rilevatore di anomalie (facoltativo, disattivato per impostazione predefinita):** `-anomaly-url` con `-anomaly-rules tipo/campo=finestra` raccoglie i valori di un segnale per sorgente e invia ogni finestra completa a HYDRA-UMC-ANOMALY-DETECTOR non appena il datalake ha confermato i campioni, oltre alla via a lotti. È al meglio delle possibilità: una coda limitata scarta la nuova finestra quando è piena, un rilevatore irraggiungibile o una serie senza riferimento aumentano solo un contatore, e la consegna al datalake non viene mai ritardata. `/stats` riporta `anomaly`. Le finestre possono sovrapporsi: `tipo/campo=finestra@percentuale` (o `-anomaly-overlap`) ripete quella parte di ogni finestra nella successiva, da 0 (predefinito, nessuna sovrapposizione) a 90, e ogni campione resta conservato e contato una sola volta.
+* 🛟 **Niente si perde in silenzio:** un campione rifiutato non ferma gli altri, un arresto consegna il buffer o lo conserva nella coda su disco, `/stats` dice quando e perché le consegne falliscono, e un produttore riavviato non viene scambiato per un reinvio. *(implementato)*
 * 🩺 **Un `GET /health` uniforme, chiuso per impostazione predefinita:** `-health-open` (o `HYDRA_UMC_TELEMETRY_COLLECTOR_HEALTH_OPEN=1`) fa rispondere il servizio a `GET /health` con `{"status": "ok", "service": ..., "version": ...}`, lo stesso corpo in ogni servizio della famiglia; senza l'interruttore la route risponde `404` come una route inesistente. Chi non è in loopback deve presentare il token bearer del servizio, e il corpo non contiene percorsi, configurazione né segreti.
 * 🪪 **L'identità di HYDRA-UMC-SERVER, disattivata per impostazione predefinita:** `-identity-key-file FILE` (o `HYDRA_UMC_TELEMETRY_COLLECTOR_IDENTITY_KEY_FILE=FILE`) fa accettare al servizio il token firmato che il server emette al login, oltre al proprio token: un visualizzatore può leggere ma non modificare, e una richiesta senza credenziali viene rifiutata anche in loopback. Senza l'interruttore non cambia nulla.
 
@@ -168,7 +169,7 @@ Richiede Go 1.24 o successivo.
 
 ## 🧪 Test
 
-293 test automatici si eseguono con `cd src && go test ./...`. Non richiedono hardware né nulla al di fuori di questa macchina.
+309 test automatici si eseguono con `cd src && go test ./...`. Non richiedono hardware né nulla al di fuori di questa macchina.
 
 La CI esegue `HYDRA_UMC_CI=1 python tools/ci_validate.py`, che controlla il manifesto, i documenti, gli otto README e le immagini.
 

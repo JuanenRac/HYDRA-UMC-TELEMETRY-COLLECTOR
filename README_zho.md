@@ -18,7 +18,7 @@ GPL-3.0-or-later - see LICENSE
   <img src="https://img.shields.io/badge/License-GPL%203.0--or--later-blue.svg" alt="GPL 3.0 or later">
   <img src="https://img.shields.io/badge/Language-Go-orange.svg" alt="Language">
   <img src="https://img.shields.io/badge/Protocol-CAN%20%2F%20WebSocket-yellow.svg" alt="Protocol">
-  <img src="https://img.shields.io/badge/Tests-293%20passing-2ea44f.svg" alt="Tests">
+  <img src="https://img.shields.io/badge/Tests-309%20passing-2ea44f.svg" alt="Tests">
   <img src="https://img.shields.io/badge/Version-0.2.7-0f6cbd.svg" alt="Version">
   <img src="https://img.shields.io/badge/Maturity-functional-0F6CBD.svg" alt="Maturity">
 </p>
@@ -35,7 +35,7 @@ GPL-3.0-or-later - see LICENSE
 |---|---|
 | 版本 | `0.2.7` |
 | 成熟度 | 可用 |
-| 测试 | 293 (`go test ./...`) |
+| 测试 | 309 (`go test ./...`) |
 | 技术栈 | Go / CAN/WebSocket parsers / bounded FIFO buffer / HTTP API |
 | 目标 | HYDRA-UMC 工作单元的 Raspberry Pi CM5 |
 | 真实硬件 | 不适用：这里的内容不在硬件上运行 |
@@ -51,7 +51,7 @@ GPL-3.0-or-later - see LICENSE
 | 领域 | 状态 | 在这里的含义 |
 |---|---|---|
 | 软件 | 🟡 | 主要用途可用；本 README 中的诚实性检查列出了仍然缺少的内容 |
-| 测试 | 🟢 | 293 项自动测试，每次变更都会运行 |
+| 测试 | 🟢 | 309 项自动测试，每次变更都会运行 |
 | 真实硬件 | ⚪ | 不适用：这里的内容不在硬件上运行 |
 | 接口与协议 | 🟡 | 提供的路由或消息已有文档，并用客户端测试过；尚未被所有客户端使用 |
 | 集成 | 🟡 | 在 CM5 测试台上与其他服务一起运行，其消息遵循 SDK 的共享契约 |
@@ -80,6 +80,7 @@ GPL-3.0-or-later - see LICENSE
 * 🧰 **故障、优先级与受保护的指标（均为可选）：** `-spool <文件>` 把数据湖长时间故障期间的样本保存在磁盘上（由 `-spool-max-bytes` 限制），恢复后优先重发；`-priority 类型=级别,...` 让已满的缓冲区丢弃最不重要的样本以容纳更重要的样本（计入 `evicted`）；`-datalake-permanent-statuses 401,403,404` 直接丢弃而不是无限重试；`-metrics-token` 让 `GET /stats` 与 `GET /metrics` 需要令牌。还会报告最近一次与最慢一次发送的延迟，以及缓冲区中最旧样本的存在时间。全部默认关闭。 *(已实现)*
 * 📉 **按类型降采样(可选，默认关闭):** `-downsample 类型=间隔毫秒[:函数]` 会在样本进入缓冲区之前，把高频类型的样本按时间桶和来源合并为一条(每个字段取平均、最小、最大、最后一个或求和)。缓冲区满时已关闭的时间桶不会丢失，未关闭的时间桶在关闭时交付，`/stats` 和 `/metrics` 会统计被合并的样本数。
 * 🚨 **向异常检测器推送数据流(可选，默认关闭):** `-anomaly-url` 配合 `-anomaly-rules 类型/字段=窗口` 会按来源收集信号的数值，并在数据湖确认样本后，除批量路径外，把每个已满的窗口发送给 HYDRA-UMC-ANOMALY-DETECTOR。这是尽力而为:队列已满时丢弃新窗口，检测器不可达或序列没有基线时只增加计数器，向数据湖的交付从不被拖慢。`/stats` 会报告 `anomaly`。 窗口可以重叠：`种类/字段=窗口@百分比`（或 `-anomaly-overlap`）会把每个窗口的这一比例重复到下一个窗口，范围从 0（默认，不重叠）到 90，每个样本仍然只保存和计数一次。
+* 🛟 **不会悄悄丢失数据：** 一个被拒绝的样本不会阻塞其余样本；停止时会投递缓冲区或保存到磁盘队列；`/stats` 说明投递何时、为何失败；重启的生产者不会被当作重发。*（已实现）*
 * 🩺 **统一的 `GET /health`，默认关闭：** `-health-open`（或 `HYDRA_UMC_TELEMETRY_COLLECTOR_HEALTH_OPEN=1`）使服务以 `{"status": "ok", "service": ..., "version": ...}` 响应 `GET /health`，家族中每个服务的响应体相同；没有该开关时，该路由像不存在的路由一样返回 `404`。非回环地址的调用方必须出示服务的 bearer 令牌，响应体不含路径、配置或密钥。
 * 🪪 **HYDRA-UMC-SERVER 的身份（默认关闭）：** `-identity-key-file 文件`（或 `HYDRA_UMC_TELEMETRY_COLLECTOR_IDENTITY_KEY_FILE=文件`）会让服务在自己的令牌之外，也接受服务器在登录时签发的已签名令牌：查看者只能读取而不能更改，没有凭据的请求即使在环回地址上也会被拒绝。不开启该开关时一切照旧。
 
@@ -168,7 +169,7 @@ flowchart LR
 
 ## 🧪 测试
 
-运行 `cd src && go test ./...` 会执行 293 个自动测试。 不需要硬件，也不需要这台机器以外的任何东西。
+运行 `cd src && go test ./...` 会执行 309 个自动测试。 不需要硬件，也不需要这台机器以外的任何东西。
 
 CI 运行 `HYDRA_UMC_CI=1 python tools/ci_validate.py`，检查清单、文档、八个 README 和图片。
 

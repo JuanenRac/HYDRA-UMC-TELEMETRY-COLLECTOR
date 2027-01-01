@@ -20,6 +20,9 @@ const stateVersion = 1
 type savedSource struct {
 	MaxSeen uint64   `json:"max_seen"`
 	Seen    []uint64 `json:"seen"`
+	// Stamps are the dates of the samples in Seen, in the same order (0 when unknown); a file of an older
+	// collector has none.
+	Stamps []int64 `json:"stamps,omitempty"`
 }
 
 type savedState struct {
@@ -40,7 +43,11 @@ func (t *Tracker) Save(path string) error {
 			seen = append(seen, seq)
 		}
 		sort.Slice(seen, func(i, j int) bool { return seen[i] < seen[j] })
-		state.Sources[id] = savedSource{MaxSeen: st.maxSeen, Seen: seen}
+		stamps := make([]int64, len(seen))
+		for i, seq := range seen {
+			stamps[i] = st.seen[seq]
+		}
+		state.Sources[id] = savedSource{MaxSeen: st.maxSeen, Seen: seen, Stamps: stamps}
 	}
 	t.mu.Unlock()
 
@@ -108,10 +115,14 @@ func (t *Tracker) Load(path string) (int, error) {
 	now := t.now()
 	for _, id := range ids {
 		src := state.Sources[id]
-		st := &sourceState{maxSeen: src.MaxSeen, seen: make(map[uint64]struct{}, len(src.Seen)), lastUsed: now}
-		for _, seq := range src.Seen {
+		st := &sourceState{maxSeen: src.MaxSeen, seen: make(map[uint64]int64, len(src.Seen)), lastUsed: now}
+		for i, seq := range src.Seen {
 			if seq <= src.MaxSeen && seq+t.window > src.MaxSeen {
-				st.seen[seq] = struct{}{}
+				var stamp int64
+				if i < len(src.Stamps) {
+					stamp = src.Stamps[i]
+				}
+				st.seen[seq] = stamp
 			}
 		}
 		t.sources[id] = st

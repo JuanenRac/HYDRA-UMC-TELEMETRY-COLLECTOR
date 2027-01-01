@@ -18,7 +18,7 @@ GPL-3.0-or-later - see LICENSE
   <img src="https://img.shields.io/badge/License-GPL%203.0--or--later-blue.svg" alt="GPL 3.0 or later">
   <img src="https://img.shields.io/badge/Language-Go-orange.svg" alt="Language">
   <img src="https://img.shields.io/badge/Protocol-CAN%20%2F%20WebSocket-yellow.svg" alt="Protocol">
-  <img src="https://img.shields.io/badge/Tests-293%20passing-2ea44f.svg" alt="Tests">
+  <img src="https://img.shields.io/badge/Tests-309%20passing-2ea44f.svg" alt="Tests">
   <img src="https://img.shields.io/badge/Version-0.2.7-0f6cbd.svg" alt="Version">
   <img src="https://img.shields.io/badge/Maturity-functional-0F6CBD.svg" alt="Maturity">
 </p>
@@ -35,7 +35,7 @@ GPL-3.0-or-later - see LICENSE
 |---|---|
 | バージョン | `0.2.7` |
 | 成熟度 | 機能する |
-| テスト | 293 (`go test ./...`) |
+| テスト | 309 (`go test ./...`) |
 | 技術 | Go / CAN/WebSocket parsers / bounded FIFO buffer / HTTP API |
 | 対象 | HYDRA-UMC セルの Raspberry Pi CM5 |
 | 実機での確認 | 対象外：ここにあるものはハードウェア上では動きません |
@@ -51,7 +51,7 @@ GPL-3.0-or-later - see LICENSE
 | 領域 | 状態 | ここでの意味 |
 |---|---|---|
 | ソフトウェア | 🟡 | 主な目的では動作します。足りない点はこの README の正直さの確認に書かれています |
-| テスト | 🟢 | 自動テスト 293 件。変更のたびに実行されます |
+| テスト | 🟢 | 自動テスト 309 件。変更のたびに実行されます |
 | 実機 | ⚪ | 対象外：ここにあるものはハードウェア上では動きません |
 | インターフェースとプロトコル | 🟡 | 提供するルートやメッセージは文書化され、クライアントで試験済みです。すべてのクライアントがまだ使ったわけではありません |
 | 連携 | 🟡 | CM5 のテストベンチで他のサービスと一緒に動作し、メッセージは SDK の共通契約に従います |
@@ -80,6 +80,7 @@ GPL-3.0-or-later - see LICENSE
 * 🧰 **障害・優先度・保護されたメトリクス(すべて任意):** `-spool <ファイル>` はデータレイクの長い障害中のサンプルをディスクに保持し(`-spool-max-bytes` で上限)、復旧時に最初に再送します。`-priority 種類=レベル,...` は満杯のバッファが最も重要でないサンプルを捨てて重要なものを入れられるようにします(`evicted` で計上)。`-datalake-permanent-statuses 401,403,404` は延々と再試行せずに破棄します。`-metrics-token` は `GET /stats` と `GET /metrics` にトークンを要求します。直近と最遅の送信の遅延、およびバッファ内で最も古いサンプルの経過時間も報告します。すべて既定では無効です。 *(実装済み)*
 * 📉 **種類ごとのダウンサンプリング(任意、既定ではオフ):** `-downsample 種類=間隔ms[:関数]` は、高頻度の種類のサンプルを、バッファに入れる前に、時間区間とソースごとに一つのサンプル(各フィールドの平均、最小、最大、最後の値、または合計)にまとめます。閉じた区間はバッファが満杯でも失われず、開いている区間は終了時に送られ、`/stats` と `/metrics` がまとめたサンプル数を数えます。
 * 🚨 **異常検知器へのストリーム(任意、既定ではオフ):** `-anomaly-url` と `-anomaly-rules 種類/フィールド=ウィンドウ` を指定すると、信号の値をソースごとに集め、データレイクがサンプルを確認し次第、バッチ経路に加えて、満たされた各ウィンドウを HYDRA-UMC-ANOMALY-DETECTOR へ送ります。ベストエフォートです。キューが満杯なら新しいウィンドウを破棄し、検知器に届かない場合や基準のない系列ではカウンターが増えるだけで、データレイクへの配信が止まることはありません。`/stats` に `anomaly` が出ます。 ウィンドウは重ねることができます。`種類/フィールド=ウィンドウ@パーセント`（または `-anomaly-overlap`）で各ウィンドウのその割合を次のウィンドウに繰り返します。0（既定、重ならない）から90までで、各サンプルは引き続き一度だけ保持・集計されます。
+* 🛟 **黙って失われるデータはありません:** 拒否された 1 件が残りを止めることはなく、停止時にはバッファを配信するかディスクのスプールに残し、`/stats` は配信失敗の時刻と理由を示し、再起動した送信元は再送と見なしません。*(実装済み)*
 * 🩺 **統一された `GET /health`（既定では閉じています）：** `-health-open`（または `HYDRA_UMC_TELEMETRY_COLLECTOR_HEALTH_OPEN=1`）を指定すると、サービスは `GET /health` に `{"status": "ok", "service": ..., "version": ...}` で応答します。ファミリーのすべてのサービスで同じ本文です。スイッチがなければ、ルートは存在しないルートと同じく `404` を返します。ループバック以外の呼び出し元はサービスのベアラートークンが必要で、本文にはパス・設定・秘密情報は含まれません。
 * 🪪 **HYDRA-UMC-SERVER の ID（既定ではオフ）:** `-identity-key-file FILE`（または `HYDRA_UMC_TELEMETRY_COLLECTOR_IDENTITY_KEY_FILE=FILE`）を指定すると、サービスは自身のトークンに加えて、サーバーがログイン時に発行する署名付きトークンを受け付けます。閲覧者は読み取りだけで変更はできず、資格情報のないリクエストはループバックでも拒否されます。スイッチがなければ何も変わりません。
 
@@ -168,7 +169,7 @@ Go 1.24 以上が必要です。
 
 ## 🧪 テスト
 
-`cd src && go test ./...` で自動テスト 293 件を実行します。 ハードウェアも、このマシンの外にあるものも必要ありません。
+`cd src && go test ./...` で自動テスト 309 件を実行します。 ハードウェアも、このマシンの外にあるものも必要ありません。
 
 CI は `HYDRA_UMC_CI=1 python tools/ci_validate.py` を実行し、マニフェスト、文書、8 つの README、図を検査します。
 

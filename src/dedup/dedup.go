@@ -51,8 +51,9 @@ type Tracker struct {
 }
 
 type sourceState struct {
-	maxSeen  uint64
-	seen     map[uint64]struct{}
+	maxSeen uint64
+	// seen maps each remembered number to the date (unix ms) of the sample that carried it, 0 when unknown.
+	seen     map[uint64]int64
 	lastUsed time.Time
 	// the run of increasing sequences, all behind the window, that may be a restart
 	behindRun   int
@@ -116,12 +117,17 @@ const (
 // so the two never drift apart. Caller must already hold t.mu. Never
 // mutates state (a source that is not known yet is not created here) - see
 // commitLocked for the half that does.
-func (t *Tracker) checkLocked(sourceID string, sequence uint64) (*sourceState, verdict) {
+func (t *Tracker) checkLocked(sourceID string, sequence uint64, stamp int64) (*sourceState, verdict) {
 	st, ok := t.sources[sourceID]
 	if !ok {
 		return nil, verdictNew
 	}
-	if _, dup := st.seen[sequence]; dup {
+	if was, dup := st.seen[sequence]; dup {
+		// A resend carries the sample it carried before, date included. The same number on a LATER reading is a
+		// counter that started over, however short the former run was.
+		if was > 0 && stamp > was {
+			return st, verdictRestart
+		}
 		return st, verdictDuplicate
 	}
 	if st.maxSeen > 0 && sequence+t.window <= st.maxSeen {
@@ -155,21 +161,21 @@ func (t *Tracker) noteBehindLocked(st *sourceState, sequence uint64) {
 // out, so a caller (AllowThen) can skip it entirely when whatever it
 // meant to do with an allowed sequence didn't actually happen. Caller
 // must already hold t.mu.
-func (t *Tracker) commitLocked(sourceID string, st *sourceState, sequence uint64, v verdict) {
+func (t *Tracker) commitLocked(sourceID string, st *sourceState, sequence uint64, stamp int64, v verdict) {
 	if st == nil {
 		t.makeRoomLocked()
-		st = &sourceState{seen: make(map[uint64]struct{}, t.window)}
+		st = &sourceState{seen: make(map[uint64]int64, t.window)}
 		t.sources[sourceID] = st
 	}
 	if v == verdictRestart {
 		st.maxSeen = 0
-		st.seen = make(map[uint64]struct{}, t.window)
+		st.seen = make(map[uint64]int64, t.window)
 		st.behindRun = 0
 		t.resets++
 	}
 	st.behindRun = 0
 	st.lastUsed = t.now()
-	st.seen[sequence] = struct{}{}
+	st.seen[sequence] = stamp
 	if sequence > st.maxSeen {
 		st.maxSeen = sequence
 	}
@@ -216,14 +222,14 @@ func (t *Tracker) Allow(sourceID string, sequence uint64) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	st, v := t.checkLocked(sourceID, sequence)
+	st, v := t.checkLocked(sourceID, sequence, 0)
 	if v == verdictDuplicate {
 		if st != nil && st.maxSeen > 0 && sequence+t.window <= st.maxSeen {
 			t.noteBehindLocked(st, sequence)
 		}
 		return false
 	}
-	t.commitLocked(sourceID, st, sequence, v)
+	t.commitLocked(sourceID, st, sequence, 0, v)
 	return true
 }
 
@@ -251,10 +257,16 @@ func (t *Tracker) Allow(sourceID string, sequence uint64) bool {
 // copy - the second one through this same lock always sees the first's
 // now-committed mark, exactly like any other duplicate.
 func (t *Tracker) AllowThen(sourceID string, sequence uint64, accept func() error) (allowed bool, err error) {
+	return t.AllowThenAt(sourceID, sequence, 0, accept)
+}
+
+// AllowThenAt is AllowThen for a sample whose date (unix ms) is known: the same number with a later date is a
+// producer that started over, not a resend.
+func (t *Tracker) AllowThenAt(sourceID string, sequence uint64, stamp int64, accept func() error) (allowed bool, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	st, v := t.checkLocked(sourceID, sequence)
+	st, v := t.checkLocked(sourceID, sequence, stamp)
 	if v == verdictDuplicate {
 		if st != nil && st.maxSeen > 0 && sequence+t.window <= st.maxSeen {
 			t.noteBehindLocked(st, sequence)
@@ -268,6 +280,6 @@ func (t *Tracker) AllowThen(sourceID string, sequence uint64, accept func() erro
 		// identical "not yet seen" state and can succeed then.
 		return true, err
 	}
-	t.commitLocked(sourceID, st, sequence, v)
+	t.commitLocked(sourceID, st, sequence, stamp, v)
 	return true, nil
 }

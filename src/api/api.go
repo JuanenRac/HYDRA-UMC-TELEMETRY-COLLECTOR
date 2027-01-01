@@ -269,7 +269,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if version == "" {
 		version = "unknown"
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": service, "version": version})
+	status := "ok"
+	if s.collector.Degraded() {
+		// still 200: the process is alive and accepting; restarting it would not bring the sink back
+		status = "degraded"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": status, "service": service, "version": version})
 }
 
 // presentsAToken is true when the request carries one of the tokens the collector has; a collector with no token never accepts it.
@@ -313,6 +318,12 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		"spooled":           stats.Spooled,
 		"spoolPending":      stats.SpoolPending,
 		"spoolBytes":        stats.SpoolBytes,
+		"spoolDamaged":      stats.SpoolDamaged,
+
+		"deliveryFailing":    stats.DeliveryFailing,
+		"lastFlushError":     stats.LastFlushError,
+		"lastFlushErrorAtMs": stats.LastFlushErrorAtMs,
+
 		"ingested":          stats.Ingested,
 		"ingestErrors":      stats.IngestErrors,
 		"duplicates":        stats.Duplicates,

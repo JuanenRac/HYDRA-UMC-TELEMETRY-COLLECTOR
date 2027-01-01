@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- A batch the datalake rejects no longer lets the buffer fill up: the delivery goes on with the rest and the samples already confirmed are counted.
+- A stop delivers what is buffered, and keeps the rest in the spool (`-shutdown-timeout`).
+- A producer that restarts is not taken for one that resends; a late or partial downsample bucket no longer replaces the stored one.
+- The spool reaches the disk before it counts, is checked at start, and reports damaged lines.
+- `GET /stats` and the log say when deliveries fail and why; `GET /health` answers `degraded` meanwhile.
+- Samples the datalake could not store (long names, more than 64 fields, a sequence above 2^53-1) are refused at ingest.
+- Tokens from the environment are not printed by `-h`; a loose argument stops the start.
+- Routes without a token of their own are answered only under the names of this machine.
+- The systemd unit keeps a spool on disk and reads its settings from `/etc/hydra-umc/telemetry-collector.env`.
+
 ## [0.2.7] - More deterministic tests and a screenshot
 
 - READMEs: the safety note says which real machines motion commands have moved (a 3D printer and a pick and place machine, not a CNC or a laser).

@@ -54,10 +54,11 @@ func main() {
 	flushInterval := flag.Duration("flush-interval", 2*time.Second, "how often to flush buffered samples to the sink")
 	batchSize := flag.Int("batch-size", 500, "max samples per flush")
 	datalakeURL := flag.String("datalake-url", "", "HYDRA-UMC-DATALAKE base URL (e.g. http://localhost:8095) to write samples to; empty prints to stdout instead")
-	token := flag.String("token", os.Getenv(tokenEnv), "bearer token the ingest routes require (default: $"+tokenEnv+"); empty leaves them open")
+	// A secret is never the default of a flag: the help and the error for an unknown option print the defaults.
+	token := flag.String("token", "", "bearer token the ingest routes require (default: $"+tokenEnv+"); empty leaves them open")
 	futureSkew := flag.Duration("max-future-skew", telemetry.MaxFutureSkew, "how far ahead of this machine's clock a sample timestamp may be (0 turns the check off)")
-	datalakeToken := flag.String("datalake-token", os.Getenv(datalakeTokenEnv), "bearer token sent to HYDRA-UMC-DATALAKE with every sample (default: $"+datalakeTokenEnv+")")
-	metricsToken := flag.String("metrics-token", os.Getenv(metricsTokenEnv), "bearer token GET /stats and GET /metrics require (default: $"+metricsTokenEnv+"); empty leaves them open")
+	datalakeToken := flag.String("datalake-token", "", "bearer token sent to HYDRA-UMC-DATALAKE with every sample (default: $"+datalakeTokenEnv+")")
+	metricsToken := flag.String("metrics-token", "", "bearer token GET /stats and GET /metrics require (default: $"+metricsTokenEnv+"); empty leaves them open")
 	batch := flag.Bool("datalake-batch", true, "send each flush to DATALAKE's POST /ingest/batch (falls back to one request per sample when the datalake has no such route)")
 	batchGzip := flag.Bool("datalake-gzip", false, "compress each batch request with gzip (off by default; the datalake must run with --accept-gzip, otherwise the first batch is repeated uncompressed and the collector keeps sending plain bodies)")
 	permanentStatuses := flag.String("datalake-permanent-statuses", "", "comma-separated extra HTTP statuses (for example 401,403,404) the datalake may answer that discard the sample instead of retrying it for ever; empty keeps retrying")
@@ -79,7 +80,7 @@ func main() {
 	anomalyURL := flag.String("anomaly-url", "", "HYDRA-UMC-ANOMALY-DETECTOR base URL to stream windows of the delivered samples to (with -anomaly-rules); empty leaves the stream off")
 	anomalyRules := flag.String("anomaly-rules", "", "kind/field=window pairs (for example vibration/accel=1024) naming the signals whose windows are sent to the detector; empty leaves the stream off")
 	anomalyOverlap := flag.Int("anomaly-overlap", 0, "percent of each window that the next one repeats (0 to 90) for the rules that do not give their own kind/field=window@percent; 0 sends windows that do not overlap")
-	anomalyToken := flag.String("anomaly-token", os.Getenv(anomalyTokenEnv), "bearer token sent to the detector (default: $"+anomalyTokenEnv+")")
+	anomalyToken := flag.String("anomaly-token", "", "bearer token sent to the detector (default: $"+anomalyTokenEnv+")")
 	anomalyQueue := flag.Int("anomaly-queue", 64, "windows that may wait to be sent to the detector; a full queue drops the new window")
 	anomalyMaxSeries := flag.Int("anomaly-max-series", 64, "most distinct (source, kind, field) signals the stream keeps a window for")
 	datalakePlain := flag.Bool("datalake-allow-plaintext", false, "allow the datalake token over plain http to a host that is not on this machine")
@@ -96,7 +97,14 @@ func main() {
 	grpcAnonymous := flag.Bool("grpc-allow-anonymous", false, "allow a gRPC listener beyond loopback with no token and no client certificate")
 	grpcPlainToken := flag.Bool("grpc-allow-plaintext-token", false, "allow the gRPC bearer token over a connection without TLS beyond loopback")
 	canSequence := flag.Bool("can-sequence", true, "give every CAN frame decoded here a growing sequence number, so two frames of one signal that arrive in the same millisecond keep distinct identities in the datalake (false sends none, as before)")
+	shutdownTimeout := flag.Duration("shutdown-timeout", collector.DefaultShutdownTimeout, "how long a stopping collector may take to deliver what it accepted; what is left goes to -spool")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		// Go stops reading options at the first loose argument: "-can-sequence false -token X" would start with no token
+		fmt.Fprintf(os.Stderr, "[telemetry-collector] unexpected argument %q: a yes/no option is written -name=false, and every other option after it would be ignored\n", flag.Arg(0))
+		os.Exit(2)
+	}
+	secretsFromEnv(map[string]*string{"token": token, "datalake-token": datalakeToken, "metrics-token": metricsToken, "anomaly-token": anomalyToken})
 	telemetry.MaxFutureSkew = *futureSkew
 	telemetry.CANSequencing = *canSequence
 
@@ -205,6 +213,7 @@ func main() {
 		fmt.Printf("[telemetry-collector] streaming %d signal(s) to the anomaly detector at %s\n", len(anomalyTable), *anomalyURL)
 	}
 	c := collector.New(*bufferCap, s)
+	c.SetShutdownTimeout(*shutdownTimeout)
 	var grpcServer *grpcin.Server
 	if *grpcAddr != "" {
 		grpcOptions.Submit = c.IngestSample
@@ -274,7 +283,22 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	go c.Run(ctx, *flushInterval, *batchSize)
+	// The delivery loop has a context of its own: it ends after the inputs stopped, so nothing accepted is left behind.
+	runCtx, stopRun := context.WithCancel(context.Background())
+	defer stopRun()
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		c.Run(runCtx, *flushInterval, *batchSize)
+	}()
+	grpcStopped := make(chan struct{})
+	if grpcServer == nil {
+		close(grpcStopped)
+	}
+	mqttStopped := make(chan struct{})
+	if *mqttURL == "" {
+		close(mqttStopped)
+	}
 	if *dedupState != "" {
 		go func() {
 			ticker := time.NewTicker(*dedupStateEvery)
@@ -312,7 +336,11 @@ func main() {
 		}()
 		go func() {
 			<-ctx.Done()
+			// an endless PushStream must not keep the process from stopping
+			force := time.AfterFunc(5*time.Second, grpcServer.Stop)
+			defer force.Stop()
 			grpcServer.GracefulStop()
+			close(grpcStopped)
 		}()
 	}
 	if anomalyPub != nil {
@@ -345,7 +373,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "[telemetry-collector] "+err.Error())
 			os.Exit(2)
 		}
-		go client.Run(ctx)
+		go func() {
+			defer close(mqttStopped)
+			client.Run(ctx)
+		}()
 		mqttStats = func() map[string]any {
 			return map[string]any{"mqtt": map[string]any{"connection": client.Status(), "samples": adapter.Counters()}}
 		}
@@ -358,14 +389,16 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              *addr,
-		Handler:           guardHost(server, *addr, *token != "" || *identityKeyFile != ""),
+		Handler:           guardRoutes(server, *addr, *token, *metricsToken, identityKey != nil),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}
+	httpStopped := make(chan struct{})
 	go func() {
+		defer close(httpStopped)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -375,6 +408,16 @@ func main() {
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	// ListenAndServe answers as soon as the stop begins: wait for the requests in progress and the other inputs,
+	// then let the delivery loop empty the buffer.
+	<-httpStopped
+	<-grpcStopped
+	select {
+	case <-mqttStopped:
+	case <-time.After(5 * time.Second):
+	}
+	stopRun()
+	<-runDone
 	if *dedupState != "" {
 		if err := c.SaveDedupState(*dedupState); err != nil {
 			log.Printf("[telemetry-collector] could not save the deduplication window: %v", err)
