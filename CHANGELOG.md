@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.8] - Resilient delivery
+
 - A batch the datalake rejects no longer lets the buffer fill up: the delivery goes on with the rest and the samples already confirmed are counted.
 - A stop delivers what is buffered, and keeps the rest in the spool (`-shutdown-timeout`).
 - A producer that restarts is not taken for one that resends; a late or partial downsample bucket no longer replaces the stored one.
